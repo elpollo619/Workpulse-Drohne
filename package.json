@@ -1,6 +1,6 @@
 {
   "name": "workpulse-drohne",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Plataforma web de fotogrametria y medicion para drones DJI (Mini 4 Pro y similares)",
   "type": "module",
   "scripts": {
