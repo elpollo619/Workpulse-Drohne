@@ -3,7 +3,7 @@
 ## Cómo ejecutarlas
 
 ```bash
-npm test          # 40 pruebas unitarias (node:test, sin dependencias extra)
+npm test          # 43 pruebas unitarias (node:test, sin dependencias extra)
 npm run build     # compilación de producción
 ```
 
@@ -19,6 +19,8 @@ publica nada.
 | `roof.test.mjs` | Tejado a dos aguas, a cuatro aguas, limahoya, cubierta plana, cantidades y precios | Longitudes y superficies exactas |
 | `stl.test.mjs` | Escala automática, tamaño, volumen y **malla cerrada** (cada arista dirigida una vez y su inversa una vez) | Topología + volumen analítico |
 | `platform.test.mjs` | Escapado HTML, informe de cubierta sin inyección, importación de proyectos, dirección del servidor, perfiles de captura, checklist, ÖREB, selección de tejas oficiales, ausencia de «ß» | Seguridad y coherencia |
+
+| `delivery.test.mjs` | Control de cotas (RMSE), paquete CAD (contenido del ZIP, origen, STL en metros), almacén de modelos | Valores exactos |
 
 `tests/helpers.mjs` genera rásters sintéticos (`mkRaster`) y anillos en metros locales (`ringM`).
 

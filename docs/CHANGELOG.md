@@ -1,5 +1,21 @@
 # Registro de cambios
 
+## 0.3.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+### Nuevo
+- **El modelo cargado se conserva por proyecto** (IndexedDB): al recargar la página o volver otro día, el DSM
+  reaparece solo. Se puede quitar desde 📐 Medir.
+- **Control de cotas (RMSE)**: compara los puntos de cota conocida (GCP y puntos GPS) con el modelo y da RMSE,
+  sesgo, error máximo y LE95.
+- **Paquete CAD (ZIP)** para Archicad y Vectorworks: DXF 3D, nube XYZ en LV95 absoluto, sólido STL en metros y un
+  LEEME bilingüe con el desplazamiento de origen y los pasos de importación.
+- **Sin conexión de verdad**: el service worker descarga la app completa en la primera visita, ya no guarda
+  respuestas de error y limpia versiones antiguas.
+
+### Sin validar
+- Las rutas de menú del LEEME para Archicad y Vectorworks no se han probado en los programas.
+- El arranque sin conexión se probó en Chromium, no en Safari de iPhone.
+
 ## 0.2.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 ### Nuevo
