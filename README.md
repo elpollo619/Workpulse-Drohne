@@ -1,5 +1,7 @@
 # Workpulse Drohne
 
+> **Estado y documentación:** [docs/AUDIT.md](docs/AUDIT.md) (qué funciona de verdad), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/RESEARCH.md](docs/RESEARCH.md), [docs/FIELD_TESTS.md](docs/FIELD_TESTS.md). Pruebas: `npm test`.
+
 Plataforma web para **medir** a partir de vuelos de drone: distancias, áreas,
 volúmenes de acopios, puntos GPS y modelos 3D — pensada para drones DJI de
 consumo como el **DJI Mini 4 Pro**.
