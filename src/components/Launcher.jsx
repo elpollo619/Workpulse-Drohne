@@ -21,6 +21,7 @@ export const TASK_GROUPS = [
   },
   {
     title: 'Medir', color: '#34d399', tasks: [
+      { id: 'autobuild', icon: '🏡', title: 'Medir una casa automáticamente', text: 'Toca la casa: lados, superficie, parcela y alturas con datos oficiales. Sin medir ni volar.' },
       { id: 'distance', icon: '📏', title: 'Distancias y superficies', text: 'Mide sobre el mapa en coordenadas suizas, con perfil de elevación.' },
       { id: 'roof', icon: '🏠', title: 'Medir un tejado', text: 'Superficie real, pendiente, cumbrera, aleros y lista de cantidades.' },
       { id: 'volume', icon: '⛰️', title: 'Calcular un volumen', text: 'Acopios, excavaciones, desmonte y terraplén sobre el modelo.' },

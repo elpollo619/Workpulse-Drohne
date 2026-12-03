@@ -215,5 +215,6 @@ Todos los servicios de la Confederación usados son de libre acceso (OGD) y exig
 etc.); condiciones en [SWISS_GEODATA.md](SWISS_GEODATA.md) §8. Privacidad: a estos servicios solo llega la
 coordenada consultada; ninguna foto ni dato de cliente.
 
+| Medición oficial: huella de edificio y parcela (v0.8) | `geodienste.ch/db/av_0/deu` WFS, capas `ms:LCSF` (Art = Gebaeude) y `ms:RESF`, GeoJSON, EPSG:2056 | `cadastre.js` · `fetchBuildingFootprint` | Recuadro de 30 m (edificios) y 2 m (parcela) alrededor del punto | 15 s | Aviso «no disponible (depende del cantón)» |
 | Mapa de peligros naturales (v0.4) | `geodienste.ch/db/gefahrenkarten_v1_3_0/deu` WFS, capa `ms:synoptisches_gefahrengebiet`, GeoJSON | `swiss.js` · `fetchHazardAt` | Recuadro de 4 m alrededor del punto | 12 s | «Sin dato» |
 | Seguridad de la ruta (v0.7) | identify por recuadro: `ch.swisstopo.swisstlm3d-gewaessernetz`, `ch.bfe.elektrische-anlagen_ueber_36`, `ch.bazl.luftfahrthindernis`; más el modelo de superficie de la ruta | `swiss.js` · `identifyEnvelope`; `safety.js` | Recuadro de la ruta | 8 s | El aviso correspondiente se omite |

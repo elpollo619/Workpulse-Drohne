@@ -26,7 +26,7 @@ español; la interfaz es español + alemán suizo.
 
 ## Cómo trabajar
 
-- `npm test` (node:test, 51 pruebas) y `npm run build` antes de cada commit. Toda función de cálculo nueva lleva una
+- `npm test` (node:test, 55 pruebas) y `npm run build` antes de cada commit. Toda función de cálculo nueva lleva una
   prueba de valor exacto en `tests/`.
 - Probar en navegador contra `npx vite preview --port 4173` con Playwright (Chromium en `/opt/pw-browsers/chromium`).
 - Texto de interfaz: la cadena en español es la clave; añadir la traducción en `DE` de `src/lib/i18n.js`.
@@ -42,7 +42,7 @@ español; la interfaz es español + alemán suizo.
   `ProcessPanel`, editores de fachada/inspección/GCP, vistas 3D, `Manual`, `GuidedTour`.
 - `src/lib/` — cálculo puro y servicios: `measure`, `geo`, `raster`, `surface` (curvas, pendientes, planos), `roof`,
   `stl`, `mission` (rejilla, órbita, WPML nativo y v0.1), `profiles`, `fleet`, `quality`, `exif`, `terrain` (modelos
-  oficiales), `swiss`, `oereb`, `meteoswiss`, `weather`, `dxf3d`, `facade`, `siteplan`, `inspection`, `report`,
+  oficiales), `swiss`, `cadastre` (huella oficial y alturas de un edificio), `oereb`, `meteoswiss`, `weather`, `dxf3d`, `facade`, `siteplan`, `inspection`, `report`,
   `storage`, `api` (servidor de procesado), `html`, `i18n`.
 - `server/` — proxy opcional hacia NodeODM en el ordenador del usuario.
 - `360/` — app hermana Workpulse 360 (pendiente de mudarse a su propio repositorio).
