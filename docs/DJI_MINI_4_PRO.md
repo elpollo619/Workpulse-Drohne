@@ -112,7 +112,7 @@ Esa lista es **genérica de DJI**, no específica del Mini 4 Pro.
 
 | Etiqueta | ¿La escribe el Mini 4 Pro en fotos? | Estado |
 |---|---|---|
-| `GPSLatitude` / `GPSLongitude` | Muy probable | ❓ no se encontró un volcado público de XMP de un JPEG del Mini 4 Pro |
+| `GPSLatitude` / `GPSLongitude` | Sí (`GpsLatitude` / `GpsLongitude`) | ✅ confirmado con fotos del usuario, ver 2.4 |
 | `AbsoluteAltitude` / `RelativeAltitude` | Muy probable (el vídeo sí las lleva, ver 2.3) | ❓ |
 | `GimbalPitch/Yaw/RollDegree`, `FlightYaw/Pitch/RollDegree` | Probable | ❓ |
 | `RtkFlag`, `RtkStd*` | Casi seguro que no (no hay hardware RTK) | ❓ |
@@ -146,6 +146,25 @@ de la consulta y no se pudo leer el contenido).
   Los campos exactos del SRT del Mini 4 Pro ❓ no se han verificado aquí.
 
 ---
+
+### 2.4 Volcado real de dos fotos del usuario (2026-12-03) — ✅ confirmado
+
+Dos JPEG originales del Mini 4 Pro del usuario (48 MP, ≈ 30 MB), leídos con «Ver metadatos de una foto». Coordenadas
+y número de serie omitidos a propósito.
+
+- `tiff:Model="FC8482"`, `drone-dji:ProductName="Mini4 Pro"`, `drone-dji:Version="1.6"`.
+- Presentes y leídas correctamente por `exif.js`: `GpsLatitude`, `GpsLongitude`, `AbsoluteAltitude`,
+  `RelativeAltitude`, `GimbalRollDegree`, `GimbalYawDegree`, `GimbalPitchDegree`, `FlightRollDegree`,
+  `FlightYawDegree`, `FlightPitchDegree`.
+- También presentes: `GpsStatus="Normal"`, `AltitudeType="GpsFusionAlt"`, `SurveyingMode="0"`,
+  `ShutterType="Electronic"`, `SensorTemperature`, `WhiteBalanceCCT`, `SensorFPS`, `FlightXSpeed/YSpeed/ZSpeed`
+  (0.0 en ambas fotos, tomadas en estacionario).
+- **La altitud absoluta no es fiable**: en las dos fotos `AbsoluteAltitude − RelativeAltitude` da 347,4 m, pero el
+  terreno oficial (swissALTI3D) en ese punto está a 481,3 m: ≈ 134 m de diferencia. `RelativeAltitude` (barómetro,
+  respecto al despegue) sí es coherente entre fotos. Consecuencias: la app no usa la altitud absoluta para nada
+  (comprobado); un modelo procesado sin puntos de control tendrá las cotas absolutas desplazadas, aunque la forma y
+  las medidas relativas no dependen de ello. Para cotas absolutas hay que ajustar con el terreno oficial o con GCP.
+- `ShutterType="Electronic"` confirma obturador rodante: volar despacio en mapeo.
 
 ## 3. GSD: fórmula y tabla
 
