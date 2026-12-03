@@ -45,6 +45,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
   const riskRef = useRef(null) // puntos de riesgo de la ruta
   const trackLayerRef = useRef(null) // traza del vuelo (libro de vuelos)
   const solarLayerRef = useRef(null) // techo del informe solar
+  const buildingRef = useRef(null) // huella oficial de la casa automática
   const coverageLayerRef = useRef(null) // fotos del vuelo (cobertura)
   const projectLayerRef = useRef(null) // FeatureGroup con la geometría del proyecto
   const planLayerRef = useRef(null) // FeatureGroup con la rejilla del plan de vuelo
@@ -169,7 +170,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
       } else if (active === 'area' || active === 'volume' || active === 'plan' || active === 'roof') {
         const ring = layer.getLatLngs()[0].map((p) => [p.lng, p.lat])
         onDraw?.({ tool: active, coords: ring })
-      } else if (active === 'point' || active === 'solar' || active === 'intel' || active === 'orbit') {
+      } else if (active === 'point' || active === 'solar' || active === 'intel' || active === 'orbit' || active === 'autobuild') {
         const { lng, lat } = layer.getLatLng()
         onDraw?.({ tool: active, coords: [lng, lat] })
       }
@@ -189,7 +190,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
     else if (tool === 'facadefly') map.pm.enableDraw('Line')
     else if (tool === 'plan') map.pm.enableDraw('Polygon')
     else if (tool === 'area' || tool === 'volume' || tool === 'roof') map.pm.enableDraw('Polygon', { continueDrawing: true })
-    else if (tool === 'point' || tool === 'solar' || tool === 'intel' || tool === 'orbit') map.pm.enableDraw('Marker', { markerStyle: { icon: DefaultIcon } })
+    else if (tool === 'point' || tool === 'solar' || tool === 'intel' || tool === 'orbit' || tool === 'autobuild') map.pm.enableDraw('Marker', { markerStyle: { icon: DefaultIcon } })
   }, [tool])
 
   // Recorta la ortofoto histórica a la izquierda de la cortina y mueve la línea.
@@ -521,6 +522,25 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
       }
     },
     /** Dibuja el techo consultado con su informe solar en un popup. */
+    /** Dibuja la huella oficial de un edificio con la longitud de cada lado (null = quitar). */
+    drawBuilding(ring, minLabelM = 1) {
+      const map = mapRef.current
+      if (!map) return
+      if (buildingRef.current) { map.removeLayer(buildingRef.current); buildingRef.current = null }
+      if (!ring?.length) return
+      const g = L.featureGroup()
+      const latlngs = ring.map(([lng, lat]) => [lat, lng])
+      L.polygon(latlngs, { color: '#ff7a45', weight: 3, fillOpacity: 0.12 }).addTo(g)
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length]
+        const m = map.distance([a[1], a[0]], [b[1], b[0]])
+        if (m < minLabelM) continue
+        L.marker([(a[1] + b[1]) / 2, (a[0] + b[0]) / 2], { opacity: 0, interactive: false })
+          .bindTooltip(`${m.toFixed(2)} m`, { permanent: true, direction: 'center', className: 'side-label' }).addTo(g)
+      }
+      buildingRef.current = g.addTo(map)
+      map.fitBounds(g.getBounds().pad(0.6), { maxZoom: 21 })
+    },
     drawSolarRoof(rings, html) {
       const map = mapRef.current
       if (!map || !rings?.length) return

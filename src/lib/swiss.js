@@ -230,6 +230,16 @@ export async function fetchBuildingInfo(lng, lat) {
   }
 }
 
+/** Dirección de un edificio por su EGID (registro federal GWR). */
+export async function fetchBuildingByEGID(egid) {
+  if (!/^\d+$/.test(String(egid ?? ''))) return null
+  const res = await fetch(`https://api3.geo.admin.ch/rest/services/api/MapServer/find?layer=ch.bfs.gebaeude_wohnungs_register&searchText=${egid}&searchField=egid&returnGeometry=false&contains=false`, { signal: AbortSignal.timeout(10000) })
+  if (!res.ok) return null
+  const a = (await res.json())?.results?.[0]?.attributes
+  if (!a) return null
+  return { address: [].concat(a.strname_deinr ?? [])[0] || null, municipality: a.ggdename || null, yearBuilt: a.gbauj || null, floors: a.gastw || null }
+}
+
 /**
  * 🧠 Radiografía del terreno: cruza en paralelo todas las fuentes oficiales
  * para un punto — elevación, restricciones de drones (BAZL), zona de

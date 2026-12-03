@@ -35,9 +35,10 @@ import { fetchNearestLive } from './lib/meteoswiss.js'
 import { fetchSwissTerrainDSM } from './lib/terrain.js'
 import {
   fetchSwissHeight, fetchSwissProfile, fetchSwissHeightGrid, fetchSolarRoof,
-  fetchTerrainIntel, fetchBuildingInfo, fetchParcelAt, searchSwissLocations, wgs84ToLV95, isInSwitzerland, fetchOrthoYears, identifyEnvelope,
+  fetchTerrainIntel, fetchBuildingInfo, fetchParcelAt, searchSwissLocations, wgs84ToLV95, lv95ToWGS84, fetchBuildingByEGID, isInSwitzerland, fetchOrthoYears, identifyEnvelope,
 } from './lib/swiss.js'
 import { openSitePlanPDF } from './lib/siteplan.js'
+import { fetchBuildingFootprint, buildingHeights, lv95Sampler, expandBox } from './lib/cadastre.js'
 import { fetchOerebExtract } from './lib/oereb.js'
 import { parsePhotoMeta } from './lib/exif.js'
 import { esc as escHTML } from './lib/html.js'
@@ -49,6 +50,7 @@ const TOOLS = [
   { id: 'area', label: '⬛ Área', hint: 'Traza un polígono cerrado' },
   { id: 'volume', label: '⛰️ Volumen', hint: 'Requiere DSM cargado; traza el contorno del acopio' },
   { id: 'point', label: '📍 Punto GPS', hint: 'Clic para registrar coordenadas' },
+  { id: 'autobuild', label: '🏡 Casa automática', hint: 'Toca una casa: medidas oficiales del catastro (lados, superficie, parcela) y alturas del LiDAR, sin medir ni volar' },
   { id: 'roof', label: '🏠 Faldón de cubierta', hint: 'Dibuja el contorno de un faldón: pendiente, orientación y superficie real (Dachaufmass)' },
   { id: 'plan', label: '🛫 Plan de vuelo', hint: 'Dibuja la zona a mapear; se genera la rejilla y la misión KMZ' },
   { id: 'orbit', label: '🏠 Órbita fachadas', hint: 'Toca el centro del edificio: 3 órbitas a distintas alturas para fachadas, ventanas y techo' },
@@ -78,7 +80,7 @@ const WORKSPACES = [
   { id: 'site', icon: '📍', label: 'Sitio', hint: 'Analizar el emplazamiento con datos oficiales', tools: ['pan', 'intel', 'solar'] },
   { id: 'fly', icon: '🛫', label: 'Vuelo', hint: 'Planificar, comprobar y registrar vuelos', tools: ['pan', 'plan', 'orbit', 'facadefly'] },
   { id: 'process', icon: '⚙️', label: 'Procesar', hint: 'Fotos → ortofoto y modelos; cargar datos', tools: ['pan'] },
-  { id: 'measure', icon: '📐', label: 'Medir', hint: 'Distancias, superficies, volúmenes, cubiertas y análisis del terreno', tools: ['pan', 'distance', 'area', 'volume', 'point', 'roof'] },
+  { id: 'measure', icon: '📐', label: 'Medir', hint: 'Distancias, superficies, volúmenes, cubiertas y análisis del terreno', tools: ['pan', 'autobuild', 'distance', 'area', 'volume', 'point', 'roof'] },
   { id: 'deliver', icon: '📄', label: 'Entregar', hint: 'Planos, informes, exportaciones y maquetas', tools: ['pan'] },
 ]
 const wsOfTool = (toolId) => WORKSPACES.find((w) => w.id !== 'process' && w.id !== 'deliver' && w.tools.includes(toolId) && toolId !== 'pan')?.id ?? 'measure'
@@ -151,6 +153,7 @@ export default function App() {
   const [weather, setWeather] = useState(null) // condiciones de vuelo
   const [weatherBusy, setWeatherBusy] = useState(false)
   const [intel, setIntel] = useState(null) // radiografía del terreno
+  const [autoB, setAutoB] = useState(null) // casa automática (huella oficial + alturas)
   const [showManual, setShowManual] = useState(false)
   const [showTour, setShowTour] = useState(false)
 
@@ -184,7 +187,7 @@ export default function App() {
   // 🏠 Pantalla de inicio: cada tarea abre su espacio de trabajo y herramienta.
   function pickTask(id) {
     setShowHome(false)
-    const tools = { intel: 'intel', plan: 'plan', orbit: 'orbit', distance: 'distance', roof: 'roof', volume: 'volume' }
+    const tools = { autobuild: 'autobuild', intel: 'intel', plan: 'plan', orbit: 'orbit', distance: 'distance', roof: 'roof', volume: 'volume' }
     if (tools[id]) return activateTool(tools[id])
     if (id === 'weather') { goWorkspace('site'); checkWeather() }
     else if (id === 'years') { goWorkspace('site'); loadOrthoYears() }
@@ -633,6 +636,8 @@ export default function App() {
       await handleSolar(coords)
     } else if (drawTool === 'intel') {
       await handleIntel(coords)
+    } else if (drawTool === 'autobuild') {
+      await handleAutoBuilding(coords)
     }
   }
 
@@ -705,6 +710,59 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       win.document.write(html)
       win.document.close()
     }
+  }
+
+  // 🏡 Casa automática: huella de la medición oficial + alturas del LiDAR oficial.
+  async function handleAutoBuilding([lng, lat]) {
+    if (!isInSwitzerland(lng, lat)) return setStatus(t('⚠️ La medición oficial solo cubre Suiza.'))
+    setStatus(t('Consultando la medición oficial (geodienste.ch)…'))
+    let fp
+    try {
+      fp = await fetchBuildingFootprint(lng, lat)
+    } catch (err) {
+      return setStatus(`⚠️ ${t('La medición oficial no está disponible aquí ahora mismo (depende del cantón).')} ${err.message}`)
+    }
+    if (!fp) return setStatus(t('⚠️ Ahí no hay ningún edificio en la medición oficial. Toca encima de la casa.'))
+    setIntel(null)
+    mapRef.current?.drawBuilding(fp.ring)
+    const base = { ...fp, info: null, heights: null, heightsState: 'loading', year: null }
+    setAutoB(base)
+    setStatus(null)
+    fetchBuildingByEGID(fp.egid).then((info) => setAutoB((b) => (b?.ringLV95 === fp.ringLV95 ? { ...b, info } : b))).catch(() => {})
+    try {
+      const lngs = fp.ring.map((p) => p[0]), lats = fp.ring.map((p) => p[1])
+      const pad = 0.00008
+      const b = { west: Math.min(...lngs) - pad, east: Math.max(...lngs) + pad, south: Math.min(...lats) - pad, north: Math.max(...lats) + pad }
+      const [surface, terrain] = await Promise.all([fetchSwissTerrainDSM(b, () => {}, 'surface'), fetchSwissTerrainDSM(b, () => {}, 'terrain05')])
+      const heights = buildingHeights(fp.ringLV95, lv95Sampler(surface), lv95Sampler(terrain))
+      setAutoB((x) => (x?.ringLV95 === fp.ringLV95 ? { ...x, heights, heightsState: heights ? 'ok' : 'none', year: surface.year ?? null } : x))
+    } catch {
+      setAutoB((x) => (x?.ringLV95 === fp.ringLV95 ? { ...x, heightsState: 'none' } : x))
+    }
+  }
+
+  function closeAutoBuilding() {
+    setAutoB(null)
+    mapRef.current?.drawBuilding(null)
+  }
+
+  // Guarda la huella oficial como medición de superficie del proyecto.
+  function saveAutoBuilding() {
+    if (!autoB) return
+    addMeasurement('area', autoB.ring, polygonMetrics(autoB.ring))
+    setStatus(t('💾 Huella guardada como medición de superficie del proyecto.'))
+  }
+
+  // Vuelo de control: rejilla doble sobre la casa + 15 m, a una altura con margen sobre el tejado.
+  function planAutoBuilding() {
+    if (!autoB) return
+    const ring = expandBox(autoB.ringLV95, 15).map(([e, n]) => { const w = lv95ToWGS84(e, n); return [w.lng, w.lat] })
+    const top = autoB.heights?.topM ?? 12
+    const altitude = Math.max(40, Math.ceil((top + 25) / 5) * 5)
+    setTab('fly')
+    setTool('pan')
+    updatePlan(ring, { altitude, frontOverlap: 0.8, sideOverlap: 0.75, speed: 3, cross: true })
+    setStatus(`🛫 ${t('Vuelo de control creado: rejilla doble sobre la casa con 15 m de margen. Revisa la seguridad de la ruta antes de volar.')}`)
   }
 
   // Informe solar oficial del techo tocado (BFE/sonnendach.ch).
@@ -1181,6 +1239,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     { id: 'center', label: '🚁 Centro DJI Mini 4 Pro', group: 'Vuelo', keywords: 'checklist baterias perfiles akku profile', run: () => setShowCenter(true) },
     { id: 'terrain', label: '🏔️ Cargar terreno oficial (vista actual)', group: 'Procesar', run: () => { goWorkspace('process'); loadOfficialTerrain('dsm') } },
     { id: 'surface', label: '🏘️ Superficie oficial CON edificios (0.5 m)', group: 'Procesar', keywords: 'swisssurface3d lidar oberflachenmodell dom', run: () => { goWorkspace('process'); loadOfficialTerrain('dsm', 'surface') } },
+    { id: 'autobuild', label: '🏡 Casa automática (medidas oficiales)', group: 'Medir', keywords: 'catastro vermessung gebaude haus automatico', run: () => activateTool('autobuild') },
     { id: 'years', label: '🕰️ ¿Cómo era este lugar antes?', group: 'Sitio', keywords: 'historico zeitreise luftbild', run: () => { goWorkspace('site'); loadOrthoYears() } },
     { id: 'contours', label: '〰️ Curvas de nivel', group: 'Medir', keywords: 'hohenlinien contour', run: () => { goWorkspace('measure'); toggleContours() } },
     { id: 'slope', label: '📐 Mapa de pendientes', group: 'Medir', keywords: 'neigung gefalle slope', run: () => { goWorkspace('measure'); toggleSlope() } },
@@ -2111,6 +2170,47 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             <button onClick={() => setTool('pan')} title="Salir del modo dibujo">
               {t('✕ Salir')}
             </button>
+          </div>
+        )}
+        {autoB && (
+          <div className="intel-card" data-testid="autob">
+            <div className="intel-head">
+              <b>{t('🏡 Casa automática')}</b>
+              <span><button className="mini" onClick={closeAutoBuilding}>✕</button></span>
+            </div>
+            {autoB.info?.address && <div className="intel-row"><b>{autoB.info.address}</b>{autoB.info.municipality ? ` · ${autoB.info.municipality}` : ''}{autoB.info.floors ? ` · ${autoB.info.floors} ${t('plantas')}` : ''}</div>}
+            <div className="intel-row">
+              {t('Superficie de planta')}: <b>{autoB.metrics.areaM2.toFixed(1)} m²</b> · {t('Perímetro')}: {autoB.metrics.perimeterM.toFixed(1)} m
+            </div>
+            <div className="intel-row">
+              {t('Largo × ancho')}: <b>{autoB.metrics.lengthM.toFixed(2)} × {autoB.metrics.widthM.toFixed(2)} m</b>
+            </div>
+            <div className="intel-row">
+              {t('Lados')}: {autoB.metrics.sides.filter((x) => x.lengthM >= 1).map((x) => x.lengthM.toFixed(2)).join(' · ')} m
+            </div>
+            {autoB.parcel && (
+              <div className="intel-row">{t('Parcela')} {autoB.parcel.number}{autoB.parcel.areaM2 ? ` · ${autoB.parcel.areaM2} m²` : ''}</div>
+            )}
+            <div className="intel-row" data-testid="autob-heights">
+              {autoB.heightsState === 'loading' && t('Calculando alturas con el modelo oficial…')}
+              {autoB.heightsState === 'none' && t('Alturas no disponibles en este punto.')}
+              {autoB.heights && (
+                <>
+                  {t('Cumbrera')}: <b>≈ {autoB.heights.ridgeM.toFixed(1)} m</b>
+                  {autoB.heights.wallTopM != null && <> · {t('Tejado sobre el muro')}: ≈ {autoB.heights.wallTopM.toFixed(1)} m</>}
+                  {' · '}{t('Punto más alto')}: ≈ {autoB.heights.topM.toFixed(1)} m
+                  {' · '}{t('Desnivel del terreno')}: {(autoB.heights.groundMaxZ - autoB.heights.groundMinZ).toFixed(1)} m
+                </>
+              )}
+            </div>
+            <div className="intel-row">
+              <button className="mini" onClick={saveAutoBuilding}>{t('💾 Guardar superficie')}</button>{' '}
+              <button className="mini" onClick={planAutoBuilding} data-testid="autob-plan">{t('🛫 Vuelo de control')}</button>
+            </div>
+            <div className="intel-row"><small>
+              {t('Huella: medición oficial (geodienste.ch)')}{autoB.quality ? `, ${autoB.quality}` : ''}. {t('Es el muro a nivel del suelo: sin aleros ni balcones.')}{' '}
+              {t('Alturas: estimación con el LiDAR oficial')}{autoB.year ? ` ${autoB.year}` : ''} {t('(± 0,3 m; árboles y chimeneas cuentan). Orientativo.')}
+            </small></div>
           </div>
         )}
         {intel && (

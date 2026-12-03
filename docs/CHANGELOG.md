@@ -1,5 +1,18 @@
 # Registro de cambios
 
+## 0.8.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+- **Casa automática** (📐 Medir y pantalla de inicio): se toca un edificio y la app lee su huella en la medición
+  oficial (amtliche Vermessung, WFS de geodienste.ch): longitud de cada lado rotulada en el mapa, largo × ancho,
+  perímetro, superficie de planta, parcela y dirección (GWR por EGID). Las alturas (cumbrera, tejado sobre el muro,
+  punto más alto, desnivel del terreno) se estiman con el LiDAR oficial (swissSURFACE3D − swissALTI3D 0,5 m).
+- **Vuelo de control** con un clic desde esa ficha: rejilla doble sobre la casa con 15 m de margen y altura con
+  al menos 25 m sobre el punto más alto; el dron pasa a servir para comprobar y para lo que el catastro no tiene
+  (fachadas, estado actual, detalle del tejado).
+- Límites: la huella es el muro a nivel del suelo (sin aleros ni balcones); las alturas son estimación (± 0,3 m,
+  árboles y chimeneas cuentan); servicio comprobado solo en el cantón de Berna (✅ BE, ❓ resto). Nada validado
+  todavía contra una medición con cinta.
+
 ## 0.7.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 - **Seguridad de la ruta** (🛫 Vuelo, con cualquier plan, órbita o barrido): compara la altura del dron en cada

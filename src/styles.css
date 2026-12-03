@@ -1076,3 +1076,10 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
 .home-art { right: 0; bottom: 0; top: 0; height: 100%; width: auto; max-width: 52%; }
 .sidebar-toggle { top: auto; bottom: 18px; }
 @media (max-width: 767px) { .sidebar-toggle, .app:has(.sidebar:not(.hidden)) .sidebar-toggle { top: 12px; bottom: auto; } }
+
+/* Etiquetas de lado de la casa automática */
+.leaflet-tooltip.side-label {
+  background: #ff7a45; color: #fff; border: 0; border-radius: 6px; padding: 1px 5px;
+  font-weight: 700; font-size: 11px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.leaflet-tooltip.side-label::before { display: none; }
