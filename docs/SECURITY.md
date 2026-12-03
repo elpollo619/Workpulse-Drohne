@@ -499,7 +499,7 @@ La revisión de arriba describe el código de la v0.1 (`ebf1d09`); las referenci
 | `saveProjects` sin control de cuota; sin error boundary | **Corregido** | `src/lib/storage.js`, `src/components/ErrorBoundary.jsx` |
 | Avisos de dependencias | **Parcial**: 23 → 17; los restantes entran por `georaster` → `worker-loader` → `webpack@4` (compilación, no llegan al navegador) | `package-lock.json` |
 | Vite de desarrollo expuesto a la LAN (`host: true`) | Abierto (solo desarrollo) | `vite.config.js` |
-| El service worker cachea respuestas de error y no purga | Abierto | `public/sw.js` |
+| El service worker cachea respuestas de error y no purga | **Corregido en v0.3** | `public/sw.js` |
 | `multer` 1.x sin lockfile en `server/` | Abierto | `server/package.json` |
 | Sin CSP; origen `github.io` compartido | Abierto (GitHub Pages no permite cabeceras; valorar `<meta http-equiv>`) | `index.html` |
 

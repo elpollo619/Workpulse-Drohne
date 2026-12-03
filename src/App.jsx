@@ -14,6 +14,9 @@ import DroneCenter from './components/DroneCenter.jsx'
 import CommandPalette from './components/CommandPalette.jsx'
 import { buildContours, fitPlane, planeFromPitch } from './lib/surface.js'
 import { buildTerrainSTL, downloadSTL, PRINT_SCALES } from './lib/stl.js'
+import { saveRaster, loadRaster, deleteRaster } from './lib/rasterStore.js'
+import { heightCheck } from './lib/accuracy.js'
+import { downloadCADPackage } from './lib/cadpack.js'
 import { loadProjects, saveProjects, newProject, sanitizeProject } from './lib/storage.js'
 import { exportGeoJSON, exportPointsCSV, exportGCP, exportGPX, exportKML } from './lib/export.js'
 import { openPrintableReport } from './lib/report.js'
@@ -84,6 +87,8 @@ export default function App() {
   const [stlOpts, setStlOpts] = useState({ scale: 0, zExag: 1 })
   const [orthoYears, setOrthoYears] = useState(null) // años con ortofoto real en el centro del mapa
   const [orthoYear, setOrthoYear] = useState(null)
+  const [zCheck, setZCheck] = useState(null) // control de exactitud en cota
+  const [dsmInfo, setDsmInfo] = useState(null) // modelo cargado en este proyecto
   const [missionFormat, setMissionFormat] = useState(() => localStorage.getItem('workpulse.missionFormat') || 'fly-straight')
   const [theme, setTheme] = useState(() => localStorage.getItem('workpulse.theme') || 'dark')
   const [show3D, setShow3D] = useState(false)
@@ -434,6 +439,77 @@ export default function App() {
   useEffect(() => {
     if (current) mapRef.current?.syncProject(current)
   }, [current])
+
+  // 💾 El modelo cargado se guarda por proyecto (IndexedDB) y se recupera al
+  // volver a abrir la app o cambiar de proyecto.
+  const currentIdRef = useRef(null)
+  useEffect(() => {
+    if (!current) return
+    currentIdRef.current = current.id
+    setZCheck(null)
+    let cancelled = false
+    loadRaster(current.id).then((g) => {
+      if (cancelled || currentIdRef.current !== current.id) return
+      if (g) {
+        mapRef.current?.setDSMObject(g, { silent: true })
+        setDsmInfo(describeDSM(g))
+        setStatus(`💾 ${t('Modelo recuperado de la última sesión')}: ${describeDSM(g)}`)
+      } else {
+        mapRef.current?.setDSMObject(null, { silent: true })
+        setDsmInfo(null)
+      }
+    })
+    return () => { cancelled = true }
+  }, [current?.id])
+
+  function describeDSM(g) {
+    const kind = g.surface ? t('superficie oficial') : g.official ? t('terreno oficial') : t('modelo propio')
+    return `${kind} · ${g.width}×${g.height} · ${g.pixelWidth < 0.01 ? (g.pixelWidth * 111000).toFixed(2) : g.pixelWidth} m/px`
+  }
+
+  async function onDSMChange(g) {
+    const id = currentIdRef.current
+    if (!id || !g) return
+    setDsmInfo(describeDSM(g))
+    setZCheck(null)
+    const ok = await saveRaster(id, g)
+    if (!ok) setStatus(t('⚠️ El modelo está cargado, pero no se pudo guardar en este navegador: habrá que cargarlo de nuevo tras recargar.'))
+  }
+
+  function forgetDSM() {
+    deleteRaster(current.id)
+    mapRef.current?.setDSMObject(null, { silent: true })
+    setDsmInfo(null)
+    setZCheck(null)
+    setStatus(t('Modelo quitado de este proyecto.'))
+  }
+
+  // 🎯 Control de cotas: puntos de cota conocida frente al modelo cargado.
+  function runHeightCheck() {
+    const dsm = mapRef.current?.getDSM()
+    if (!dsm) return setStatus(t('⚠️ Carga primero un DSM (vuelo procesado o terreno oficial) para este análisis.'))
+    const pts = [
+      ...current.gcps.map((g) => ({ name: g.name, lng: g.lng, lat: g.lat, elev: Number(g.elev) })),
+      ...current.points.map((p) => ({ name: p.label, lng: p.lng, lat: p.lat, elev: p.elev })),
+    ]
+    const res = heightCheck(dsm, pts)
+    setZCheck(res)
+    if (!res) setStatus(t('⚠️ No hay puntos con cota conocida dentro del modelo. Añade puntos de control (GCP) o puntos GPS con elevación.'))
+    else setStatus(`🎯 RMSE ${t('en cota')}: ${(res.rmseM * 100).toFixed(1)} cm · ${t('sesgo')} ${(res.meanM * 100).toFixed(1)} cm · n = ${res.n}`)
+  }
+
+  // 📦 Paquete CAD para Archicad / Vectorworks.
+  function exportCADPackage() {
+    const dsm = mapRef.current?.getDSM()
+    const measurements = current.measurements.map((m) => ({
+      coords: m.coords, closed: m.type !== 'distance',
+      label: m.type === 'distance' ? fmtDistance(m.result?.lengthM) : m.type === 'area' ? fmtArea(m.result?.areaM2) : fmtVolume(m.result?.volumeM3 ?? m.result?.fillM3),
+    }))
+    const points = current.points.map((p) => ({ lng: p.lng, lat: p.lat, elev: p.elev, label: p.label }))
+    if (!dsm && !measurements.length && !points.length) return setStatus(t('⚠️ No hay nada que exportar: mide algo o carga un modelo primero.'))
+    const res = downloadCADPackage({ name: current.name, dsm, measurements, points, gcps: current.gcps, contours: contours?.contours })
+    setStatus(`📦 ${t('Paquete CAD descargado')}: ${res.files.join(', ')}`)
+  }
 
   function updateCurrent(mutator) {
     setProjects((prev) =>
@@ -962,6 +1038,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     { id: 'facade', label: '🏢 Planos de fachada', group: 'Entregar', run: () => { goWorkspace('deliver'); setFacadeEditing('new') } },
     { id: 'inspection', label: '📋 Inspecciones', group: 'Entregar', run: () => { goWorkspace('deliver'); setInspectionEditing('new') } },
     { id: 'dxf', label: '🏗️ DXF 3D (CAD)', group: 'Entregar', keywords: 'archicad vectorworks autocad', run: exportCAD },
+    { id: 'cadpack', label: '📦 Paquete CAD (Archicad / Vectorworks)', group: 'Entregar', keywords: 'zip dxf xyz stl', run: exportCADPackage },
+    { id: 'zcheck', label: '🎯 Control de cotas (RMSE)', group: 'Medir', keywords: 'exactitud genauigkeit checkpoint', run: () => { goWorkspace('measure'); runHeightCheck() } },
     { id: 'xyz', label: '☁️ Nube XYZ', group: 'Entregar', run: exportXYZ },
     { id: 'siteplan', label: '🗺️ Situationsplan', group: 'Entregar', run: exportSitePlan },
     { id: 'stl', label: '🖨️ Descargar maqueta STL', group: 'Entregar', keywords: '3d druck bambu print', run: () => { goWorkspace('deliver'); printModel() } },
@@ -1546,12 +1624,40 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             >
               {t('🔥 Mapa de calor de cambios')}
             </button>
+              {dsmInfo && (
+                <p className="hint" data-testid="dsm-info">
+                  💾 {t('Modelo de este proyecto')}: <b>{dsmInfo}</b>{' '}
+                  <button className="mini" onClick={forgetDSM}>{t('✕ quitar')}</button>
+                </p>
+              )}
               <button onClick={toggleContours} data-testid="btn-contours">
                 {contours ? t('〰️ Quitar curvas de nivel') : t('〰️ Curvas de nivel')}
               </button>
               <button onClick={toggleSlope} data-testid="btn-slope">
                 {slopeOn ? t('📐 Quitar mapa de pendientes') : t('📐 Mapa de pendientes')}
               </button>
+              <button onClick={runHeightCheck} data-testid="btn-zcheck">{t('🎯 Control de cotas (RMSE)')}</button>
+              {zCheck && (
+                <div className="weather-card" data-testid="zcheck">
+                  <div className="weather-data">
+                    <span>RMSE <b>{(zCheck.rmseM * 100).toFixed(1)} cm</b></span>
+                    <span>{t('sesgo')} {(zCheck.meanM * 100).toFixed(1)} cm</span>
+                    <span>{t('máx')} {(zCheck.maxAbsM * 100).toFixed(1)} cm</span>
+                    <span>LE95 ≈ {(zCheck.le95M * 100).toFixed(0)} cm</span>
+                  </div>
+                  <table className="spec-table">
+                    <tbody>
+                      {zCheck.rows.slice(0, 12).map((r, i) => (
+                        <tr key={i}><td>{r.name}</td><td>{r.known.toFixed(2)} → {r.model.toFixed(2)} m</td><td>{r.dz >= 0 ? '+' : ''}{(r.dz * 100).toFixed(1)} cm</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="hint">
+                    {t('Diferencia entre la cota conocida de cada punto y la del modelo en ese sitio. Solo mide la exactitud real si esos puntos NO se usaron para georreferenciar el modelo, y con menos de 5 puntos es solo orientativo.')}
+                    {zCheck.skipped > 0 && ` ${zCheck.skipped} ${t('punto(s) sin cota o fuera del modelo')}.`}
+                  </p>
+                </div>
+              )}
               {contours && (
                 <p className="hint">
                   {t('Equidistancia')} {contours.interval} m · {contours.contours.length} {t('curvas')} ({contours.minZ.toFixed(1)}–{contours.maxZ.toFixed(1)} m). {t('Se incluyen en el 🏗️ DXF 3D (capa CURVAS).')}
@@ -1716,6 +1822,9 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 <button onClick={exportCAD} title="DXF 3D con terreno, mediciones y puntos — ArchiCAD, Vectorworks, AutoCAD, BricsCAD">
                   {t('🏗️ DXF 3D (CAD)')}
                 </button>
+                <button onClick={exportCADPackage} data-testid="btn-cadpack" title="ZIP con DXF 3D, nube XYZ, sólido STL y un LEEME con el desplazamiento de origen y los pasos de importación">
+                  {t('📦 Paquete CAD (Archicad / Vectorworks)')}
+                </button>
                 <button onClick={exportXYZ} title="Nube de puntos XYZ del terreno en LV95 absoluto — ArchiCAD, Vectorworks, CloudCompare">
                   {t('☁️ Nube XYZ')}
                 </button>
@@ -1760,7 +1869,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       </aside>
 
       <main className="stage" data-tour="map">
-        <MapView ref={mapRef} tool={tool} onDraw={handleDraw} onStatus={setStatus} />
+        <MapView ref={mapRef} tool={tool} onDraw={handleDraw} onStatus={setStatus} onDSMChange={onDSMChange} />
         {isDrawingTool && (
           <div className="draw-toolbar">
             <button onClick={() => mapRef.current?.undoVertex()} title="Deshacer último punto (Retroceso)">

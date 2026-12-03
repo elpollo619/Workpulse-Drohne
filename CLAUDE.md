@@ -26,7 +26,7 @@ español; la interfaz es español + alemán suizo.
 
 ## Cómo trabajar
 
-- `npm test` (node:test, 40 pruebas) y `npm run build` antes de cada commit. Toda función de cálculo nueva lleva una
+- `npm test` (node:test, 43 pruebas) y `npm run build` antes de cada commit. Toda función de cálculo nueva lleva una
   prueba de valor exacto en `tests/`.
 - Probar en navegador contra `npx vite preview --port 4173` con Playwright (Chromium en `/opt/pw-browsers/chromium`).
 - Texto de interfaz: la cadena en español es la clave; añadir la traducción en `DE` de `src/lib/i18n.js`.

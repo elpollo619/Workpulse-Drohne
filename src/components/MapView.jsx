@@ -31,7 +31,7 @@ const STYLE = {
  * declarativa con syncProject(). Así el mapa siempre refleja el estado guardado
  * (recargas, cambio de proyecto, borrados).
  */
-const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
+const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChange }, ref) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const orthoRef = useRef(null)
@@ -205,6 +205,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
       onStatus?.('Cargando DSM…')
       const georaster = await loadGeoRaster(buffer)
       dsmRef.current = georaster
+      onDSMChange?.(georaster)
       onStatus?.(`DSM cargado (${georaster.width}×${georaster.height} px). Ya puedes medir volumen y abrir la vista 3D.`)
     },
     async loadDSMPrev(buffer) {
@@ -220,8 +221,9 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
       return dsmPrevRef.current
     },
     /** Usa un georaster ya construido (p.ej. terreno oficial) como DSM. */
-    setDSMObject(georaster) {
+    setDSMObject(georaster, { silent = false } = {}) {
       dsmRef.current = georaster
+      if (!silent) onDSMChange?.(georaster) // silent: al restaurar desde el almacenamiento
     },
     /** Ídem como DSM del vuelo anterior (base de comparación). */
     setDSMPrevObject(georaster) {
