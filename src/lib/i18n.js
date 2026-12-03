@@ -47,6 +47,15 @@ export function t(s, params) {
 
 // --- Diccionario ES → DE (Schweizer Hochdeutsch) ---
 export const DE = {
+  'Cuerpo principal': 'Hauptbau',
+  'Cuerpo bajo (anexo o terraza)': 'Niedriger Teil (Anbau oder Terrasse)',
+  'La foto aérea no es del todo vertical: el tejado puede verse desplazado respecto al contorno. El contorno es lo correcto.': 'Das Luftbild ist nicht ganz senkrecht: das Dach kann gegenüber dem Umriss verschoben erscheinen. Massgebend ist der Umriss.',
+  'Muestra las etiquetas que el dron escribe en la foto. No se envía nada: se lee en tu dispositivo.': 'Zeigt die Tags, die die Drohne ins Foto schreibt. Es wird nichts gesendet: gelesen wird auf deinem Gerät.',
+  '🔎 Ver metadatos de una foto': '🔎 Metadaten eines Fotos ansehen',
+  '🔎 Metadatos de la foto': '🔎 Metadaten des Fotos',
+  'Leído en tu dispositivo; no se ha enviado nada. Contiene las coordenadas de la foto: cópialo solo si quieres compartirlo.': 'Auf deinem Gerät gelesen; es wurde nichts gesendet. Enthält die Koordinaten des Fotos: nur kopieren, wenn du es teilen willst.',
+  '📋 Metadatos copiados.': '📋 Metadaten kopiert.',
+  '📋 Copiar': '📋 Kopieren',
   'Tres pasos: medir la casa con datos oficiales, volar para comprobar y ver el resultado.': 'Drei Schritte: Haus mit amtlichen Daten ausmessen, zur Kontrolle fliegen und das Ergebnis ansehen.',
   'Medir una casa': 'Ein Haus ausmessen',
   'Escribe la dirección: lados, superficie, parcela y alturas con datos oficiales. Sin medir ni volar.': 'Adresse eingeben: Seiten, Fläche, Parzelle und Höhen aus amtlichen Daten. Ohne Messen und ohne Flug.',

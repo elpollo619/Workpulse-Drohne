@@ -1,5 +1,15 @@
 # Registro de cambios
 
+## 0.10.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+- **Casa automática, alturas por cuerpos**: si el edificio tiene dos partes de altura claramente distinta (casa y
+  anexo bajo con terraza, por ejemplo), la ficha da por separado el cuerpo principal (cumbrera y tejado sobre el
+  muro) y el cuerpo bajo, con la superficie aproximada de cada uno. Antes un anexo bajaba el dato del conjunto.
+- Aviso en la ficha: la foto aérea no es del todo vertical y el tejado puede verse desplazado respecto al contorno;
+  el contorno (muro a nivel del suelo) es lo correcto.
+- **Ver metadatos de una foto** (🛫 Vuelo → Verificación en campo): muestra lo que la app lee de una foto y su XMP
+  en bruto, para confirmar las etiquetas reales del Mini 4 Pro. Se lee en el dispositivo; no se envía nada.
+
 ## 0.9.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 - **Inicio en tres pasos**: 1 · Medir una casa (se escribe la dirección y la app busca, vuela al sitio y saca las
