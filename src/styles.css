@@ -795,3 +795,5 @@ input.num {
 .server-box summary { cursor: pointer; color: var(--muted); }
 .server-box[open] summary { margin-bottom: 6px; }
 .server-box input { width: 100%; margin-bottom: 6px; }
+
+.year-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 110px; overflow-y: auto; }

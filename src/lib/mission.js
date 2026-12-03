@@ -372,10 +372,177 @@ ${placemarks}
 `
 }
 
-/** Empaqueta la misión como KMZ (zip con wpmz/waylines.wpml) y la descarga. */
+// ---------------------------------------------------------------------------
+// Dialecto NATIVO de DJI Fly (ver docs/DJI_WPML_NATIVE.md).
+// DJI no lo documenta: se reconstruyó a partir de archivos reales guardados
+// por DJI Fly (dos de ellos leídos de un DJI RC 2). Diferencias clave con el
+// formato v0.1 de arriba: dos archivos (template.kml + waylines.wpml),
+// espacio de nombres uav.com, 6 hijos en el rumbo, coordenadas en línea
+// propia y waypointGimbalHeadingParam al final de cada punto.
+// ⚠️ Sin validar todavía en nuestro Mini 4 Pro (docs/FIELD_TESTS.md, prueba 0).
+// ---------------------------------------------------------------------------
+
+const NS_FLY = 'http://www.uav.com/wpmz/1.0.2'
+const num1 = (v) => (Math.round(v * 10) / 10).toString()
+
+function flyMissionConfig(speed) {
+  return `    <wpml:missionConfig>
+      <wpml:flyToWaylineMode>safely</wpml:flyToWaylineMode>
+      <wpml:finishAction>goHome</wpml:finishAction>
+      <wpml:exitOnRCLost>executeLostAction</wpml:exitOnRCLost>
+      <wpml:executeRCLostAction>goBack</wpml:executeRCLostAction>
+      <wpml:globalTransitionalSpeed>${num1(speed)}</wpml:globalTransitionalSpeed>
+      <wpml:droneInfo>
+        <wpml:droneEnumValue>68</wpml:droneEnumValue>
+        <wpml:droneSubEnumValue>0</wpml:droneSubEnumValue>
+      </wpml:droneInfo>
+    </wpml:missionConfig>`
+}
+
+const flyGimbalAction = (id, pitch) => `          <wpml:action>
+            <wpml:actionId>${id}</wpml:actionId>
+            <wpml:actionActuatorFunc>gimbalRotate</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+              <wpml:gimbalHeadingYawBase>aircraft</wpml:gimbalHeadingYawBase>
+              <wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+              <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
+              <wpml:gimbalPitchRotateAngle>${num1(pitch)}</wpml:gimbalPitchRotateAngle>
+              <wpml:gimbalRollRotateEnable>1</wpml:gimbalRollRotateEnable>
+              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
+              <wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>
+              <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
+              <wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>
+              <wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>
+              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+            </wpml:actionActuatorFuncParam>
+          </wpml:action>`
+
+const flyPhotoAction = (id) => `          <wpml:action>
+            <wpml:actionId>${id}</wpml:actionId>
+            <wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+              <wpml:useGlobalPayloadLensIndex>0</wpml:useGlobalPayloadLensIndex>
+            </wpml:actionActuatorFuncParam>
+          </wpml:action>`
+
+/**
+ * Archivos de una misión en el dialecto nativo de DJI Fly.
+ *
+ * @param {Array} waypoints  [lng,lat] u objetos {lng,lat,alt?,headingDeg?,gimbalPitchDeg?}
+ * @param {object} [o]
+ * @param {number} [o.altitude=70]  altura (m sobre el despegue) si el punto no trae la suya
+ * @param {number} [o.speed=5]
+ * @param {'straight'|'curved'} [o.path='straight']
+ *   straight: recto, parando en cada punto (lo han volado terceros con Mini 4
+ *             Pro, pero DJI Fly desordena la ruta si se vuelve a guardar en el
+ *             mando o se sincroniza);
+ *   curved:   trazado curvo nativo (sobrevive a guardados; redondea los giros).
+ * @param {number} [o.now]  marca de tiempo en ms (inyectable para pruebas)
+ * @returns {{template:string, waylines:string}}
+ */
+export function buildFlyMission(waypoints, { altitude = 70, speed = 5, path = 'straight', now = Date.now() } = {}) {
+  const n = waypoints.length
+  let actionId = 0
+  let groupId = 0
+  const placemarks = waypoints.map((wp, i) => {
+    const lng = wp.lng ?? wp[0]
+    const lat = wp.lat ?? wp[1]
+    const height = wp.alt ?? altitude
+    // Rejilla nadir: la cámara baja a −90° en el primer punto y se queda así.
+    const pitch = wp.gimbalPitchDeg ?? -90
+    const setGimbal = wp.gimbalPitchDeg != null || i === 0
+    const hasHeading = wp.headingDeg != null
+    const turnMode = path === 'straight'
+      ? 'toPointAndStopWithDiscontinuityCurvature'
+      : (i === 0 || i === n - 1 ? 'toPointAndStopWithContinuityCurvature' : 'toPointAndPassWithContinuityCurvature')
+
+    const actions = []
+    if (setGimbal) actions.push(flyGimbalAction(++actionId, pitch))
+    actions.push(flyPhotoAction(++actionId))
+
+    return `      <Placemark>
+        <Point>
+          <coordinates>
+            ${lng.toPrecision(15)},${lat.toPrecision(15)}
+          </coordinates>
+        </Point>
+        <wpml:index>${i}</wpml:index>
+        <wpml:executeHeight>${num1(height)}</wpml:executeHeight>
+        <wpml:waypointSpeed>${num1(speed)}</wpml:waypointSpeed>
+        <wpml:waypointHeadingParam>
+          <wpml:waypointHeadingMode>${hasHeading ? 'smoothTransition' : 'followWayline'}</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingAngle>${hasHeading ? num1(wp.headingDeg) : 0}</wpml:waypointHeadingAngle>
+          <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
+          <wpml:waypointHeadingAngleEnable>${hasHeading ? 1 : 0}</wpml:waypointHeadingAngleEnable>
+          <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
+          <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
+        </wpml:waypointHeadingParam>
+        <wpml:waypointTurnParam>
+          <wpml:waypointTurnMode>${turnMode}</wpml:waypointTurnMode>
+          <wpml:waypointTurnDampingDist>0</wpml:waypointTurnDampingDist>
+        </wpml:waypointTurnParam>
+        <wpml:useStraightLine>${path === 'straight' ? 1 : 0}</wpml:useStraightLine>
+        <wpml:actionGroup>
+          <wpml:actionGroupId>${++groupId}</wpml:actionGroupId>
+          <wpml:actionGroupStartIndex>${i}</wpml:actionGroupStartIndex>
+          <wpml:actionGroupEndIndex>${i}</wpml:actionGroupEndIndex>
+          <wpml:actionGroupMode>${actions.length > 1 ? 'sequence' : 'parallel'}</wpml:actionGroupMode>
+          <wpml:actionTrigger>
+            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
+          </wpml:actionTrigger>
+${actions.join('\n')}
+        </wpml:actionGroup>
+        <wpml:waypointGimbalHeadingParam>
+          <wpml:waypointGimbalPitchAngle>${num1(pitch)}</wpml:waypointGimbalPitchAngle>
+          <wpml:waypointGimbalYawAngle>0</wpml:waypointGimbalYawAngle>
+        </wpml:waypointGimbalHeadingParam>
+      </Placemark>`
+  }).join('\n')
+
+  const head = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="${NS_FLY}">
+  <Document>`
+  const template = `${head}
+    <wpml:author>fly</wpml:author>
+    <wpml:createTime>${now}</wpml:createTime>
+    <wpml:updateTime>${now}</wpml:updateTime>
+${flyMissionConfig(speed)}
+  </Document>
+</kml>
+`
+  const waylines = `${head}
+${flyMissionConfig(speed)}
+    <Folder>
+      <wpml:templateId>0</wpml:templateId>
+      <wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>
+      <wpml:waylineId>0</wpml:waylineId>
+      <wpml:distance>0</wpml:distance>
+      <wpml:duration>0</wpml:duration>
+      <wpml:autoFlightSpeed>${num1(speed)}</wpml:autoFlightSpeed>
+${placemarks}
+    </Folder>
+  </Document>
+</kml>
+`
+  return { template, waylines }
+}
+
+/** Formatos de misión disponibles (el usuario elige; por defecto el nativo recto). */
+export const MISSION_FORMATS = ['fly-straight', 'fly-curved', 'legacy']
+
+/** Contenido del KMZ (nombre de entrada → bytes) para el formato elegido. */
+export function buildMissionKMZ(waypoints, opts = {}) {
+  const format = opts.format ?? 'fly-straight'
+  if (format === 'legacy') return zipSync({ 'wpmz/waylines.wpml': strToU8(buildWaylinesWPML(waypoints, opts)) })
+  const { template, waylines } = buildFlyMission(waypoints, { ...opts, path: format === 'fly-curved' ? 'curved' : 'straight' })
+  // El orden importa: template.kml primero, como en los archivos de DJI Fly.
+  return zipSync({ 'wpmz/template.kml': strToU8(template), 'wpmz/waylines.wpml': strToU8(waylines) })
+}
+
+/** Empaqueta la misión como KMZ y la descarga. */
 export function downloadMissionKMZ(name, waypoints, opts = {}) {
-  const wpml = buildWaylinesWPML(waypoints, opts)
-  const kmz = zipSync({ 'wpmz/waylines.wpml': strToU8(wpml) })
+  const kmz = buildMissionKMZ(waypoints, opts)
   const blob = new Blob([kmz], { type: 'application/vnd.google-earth.kmz' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

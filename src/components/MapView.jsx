@@ -7,7 +7,7 @@ import GeoRasterLayer from 'georaster-layer-for-leaflet'
 import { loadGeoRaster, buildDiffGrid, buildDesignGrid, computeShadowGrid } from '../lib/raster.js'
 import { computeSlopeGrid } from '../lib/surface.js'
 import { fmtDistance, fmtArea, fmtVolume } from '../lib/measure.js'
-import { SWISS_LAYERS, SWISS_OVERLAYS, BERN_CENTER, wgs84ToLV95, isInSwitzerland } from '../lib/swiss.js'
+import { SWISS_LAYERS, SWISS_OVERLAYS, BERN_CENTER, wgs84ToLV95, isInSwitzerland, orthoYearURL } from '../lib/swiss.js'
 
 // Arregla las rutas de los iconos por defecto de Leaflet bajo Vite.
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
@@ -41,6 +41,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
   const shadowRef = useRef(null) // overlay del mapa de sombras
   const slopeRef = useRef(null) // overlay del mapa de pendientes
   const contourRef = useRef(null) // curvas de nivel
+  const histRef = useRef(null) // ortofoto histórica
   const trackLayerRef = useRef(null) // traza del vuelo (libro de vuelos)
   const solarLayerRef = useRef(null) // techo del informe solar
   const coverageLayerRef = useRef(null) // fotos del vuelo (cobertura)
@@ -284,6 +285,15 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
       canvas.getContext('2d').putImageData(new ImageData(g.rgba, g.gw, g.gh), 0, 0)
       shadowRef.current = L.imageOverlay(canvas.toDataURL(), g.bounds, { opacity: 0.9, interactive: false }).addTo(map)
       return { shadowFrac: g.shadowFrac, sunUp: g.sunUp }
+    },
+    /** Muestra la ortofoto oficial de un año (o la quita con null). */
+    setOrthoYear(year) {
+      const map = mapRef.current
+      if (histRef.current) { map.removeLayer(histRef.current); histRef.current = null }
+      if (year == null) return
+      histRef.current = L.tileLayer(orthoYearURL(year), {
+        maxZoom: 22, maxNativeZoom: 20, zIndex: 5, attribution: `© swisstopo (SWISSIMAGE ${year})`,
+      }).addTo(map)
     },
     /** Superpone (o quita, con dsm=null) el mapa de pendientes del DSM. */
     showSlope(dsm) {

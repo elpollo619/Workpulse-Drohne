@@ -29,7 +29,7 @@ import { fetchNearestLive } from './lib/meteoswiss.js'
 import { fetchSwissTerrainDSM } from './lib/terrain.js'
 import {
   fetchSwissHeight, fetchSwissProfile, fetchSwissHeightGrid, fetchSolarRoof,
-  fetchTerrainIntel, fetchBuildingInfo, fetchParcelAt, searchSwissLocations, wgs84ToLV95, isInSwitzerland,
+  fetchTerrainIntel, fetchBuildingInfo, fetchParcelAt, searchSwissLocations, wgs84ToLV95, isInSwitzerland, fetchOrthoYears,
 } from './lib/swiss.js'
 import { openSitePlanPDF } from './lib/siteplan.js'
 import { fetchOerebExtract } from './lib/oereb.js'
@@ -82,6 +82,9 @@ export default function App() {
   const [contours, setContours] = useState(null) // curvas de nivel calculadas
   const [slopeOn, setSlopeOn] = useState(false)
   const [stlOpts, setStlOpts] = useState({ scale: 0, zExag: 1 })
+  const [orthoYears, setOrthoYears] = useState(null) // años con ortofoto real en el centro del mapa
+  const [orthoYear, setOrthoYear] = useState(null)
+  const [missionFormat, setMissionFormat] = useState(() => localStorage.getItem('workpulse.missionFormat') || 'fly-straight')
   const [theme, setTheme] = useState(() => localStorage.getItem('workpulse.theme') || 'dark')
   const [show3D, setShow3D] = useState(false)
   const [shadowHour, setShadowHour] = useState(null) // hora del análisis de sombras
@@ -138,6 +141,21 @@ export default function App() {
     setSidebarOpen(true)
     setTool(id)
     setStatus(`▶️ ${t('Herramienta activada.')} ${t(TOOLS.find((x) => x.id === id)?.hint ?? '')}`)
+  }
+
+  // 🕰️ Ortofotos históricas (SWISSIMAGE «viaje en el tiempo»).
+  async function loadOrthoYears() {
+    const c = mapRef.current?.getCenter()
+    if (!c) return
+    setStatus(t('🕰️ Buscando vuelos históricos…'))
+    const years = await fetchOrthoYears(c.lng, c.lat)
+    setOrthoYears(years)
+    setStatus(years.length ? `🕰️ ${years.length} ${t('vuelos históricos en este punto')} (${years[0].year}–${years[years.length - 1].year})` : t('⚠️ Sin ortofotos históricas aquí (¿fuera de Suiza o sin conexión?).'))
+  }
+  function pickOrthoYear(year) {
+    setOrthoYear(year)
+    mapRef.current?.setOrthoYear(year)
+    if (year != null) setStatus(`🕰️ ${t('Ortofoto de')} ${year} — © swisstopo`)
   }
 
   // 〰️ Curvas de nivel del DSM cargado (se incluyen después en el DXF 3D).
@@ -272,11 +290,16 @@ export default function App() {
 
   // 🏔️ Terreno oficial swissALTI3D de la vista actual, como DSM medible
   // ('dsm') o como base de comparación contra el vuelo ('prev').
-  async function loadOfficialTerrain(target) {
+  async function loadOfficialTerrain(target, kind = 'terrain') {
     const b = mapRef.current?.getBounds()
     if (!b) return
     try {
-      const g = await fetchSwissTerrainDSM(b, setStatus)
+      const g = await fetchSwissTerrainDSM(b, setStatus, kind)
+      if (kind === 'surface') {
+        mapRef.current.setDSMObject(g)
+        setStatus(`🏘️ ${t('Modelo de superficie oficial cargado')} (swissSURFACE3D ${g.year}, 0.5 m/px, ${g.width}×${g.height}). ${t('Incluye edificios y árboles: ya puedes medir tejados 🏠, alturas, sombras y hacer la maqueta — sin volar.')}`)
+        return
+      }
       if (target === 'prev') {
         mapRef.current.setDSMPrevObject(g)
         setStatus(
@@ -517,6 +540,9 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       : intel.oereb
         ? `<p>Extracto no disponible aquí (cantón ${esc(intel.oereb.canton) || '—'}). Consulta el catastro ÖREB cantonal.</p>`
         : '<p>Sin datos ÖREB en este punto.</p>'}
+<h2>Suelo y riesgos (BAFU, BAG, swisstopo)</h2><p>${intel.geology?.litho || intel.geology?.description ? `Geología: ${esc(intel.geology.litho ?? intel.geology.description)}. ` : ''}${intel.soilClass ? `Clase de terreno de cimentación sísmica (SIA 261): <b>${esc(intel.soilClass)}</b>. ` : ''}${intel.radonPct != null ? `Probabilidad de superar el valor de referencia de radón: <b>${esc(intel.radonPct)} %</b>.` : ''}${!intel.geology && !intel.soilClass && intel.radonPct == null ? 'Sin datos.' : ''}</p>
+<p style="font-size:11px;color:#666">Los mapas de peligros naturales (inundación, deslizamientos, aludes) son cantonales y no se consultan aquí: revisa el geoportal del cantón.</p>
+<h2>Patrimonio (BAK, BABS)</h2><p>${intel.isos ? `Sitio ISOS a menos de 500 m: <b>${esc(intel.isos.name)}</b> (n.º ${esc(intel.isos.nr)}). ` : ''}${intel.heritage?.length ? `Bienes culturales (KGS) junto al punto: ${intel.heritage.map((h) => `${esc(h.name)}${h.category ? ` [${esc(h.category)}]` : ''}`).join(', ')}.` : ''}${!intel.isos && !intel.heritage?.length ? 'Sin sitios ISOS ni bienes culturales KGS registrados junto al punto.' : ''}</p>
 <h2>Solar (BFE)</h2><p>${intel.solar
       ? `Techo: aptitud <b>${esc(intel.solar.klasseText)}</b> · ${intel.solar.areaM2?.toFixed(0)} m² · ${Math.round(intel.solar.yearlyKWh ?? 0).toLocaleString('es-CH')} kWh/año estimados`
       : 'Sin techo en el catastro solar en este punto.'}</p>
@@ -525,7 +551,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       : 'No disponible.'}</p>${intel.live
       ? `<p>📡 Medido por la estación <b>${esc(intel.live.station.name)}</b> (${intel.live.distanceKM.toFixed(0)} km, hace ${intel.live.data.ageMin ?? '?'} min): viento ${intel.live.data.windMS.toFixed(1)} m/s${intel.live.data.gustMS != null ? ` · rachas ${intel.live.data.gustMS.toFixed(1)} m/s` : ''}${intel.live.data.tempC != null ? ` · ${intel.live.data.tempC.toFixed(1)} °C` : ''}</p>`
       : ''}
-<footer>Fuentes oficiales: swisstopo (swissALTI3D), BAZL/OFAC, ARE, BFE/sonnendach.ch, BAFU/OFEV (fauna y BLN), MeteoSuiza (SwissMetNet), Open-Meteo. Informe orientativo; verifica la normativa vigente antes de volar.</footer>
+<footer>Fuentes oficiales: swisstopo (swissALTI3D, GeoCover), BAZL/OFAC, ARE, BFE/sonnendach.ch, BAFU/OFEV (fauna, BLN, terreno sísmico), BAG (radón), BAK (ISOS), BABS (KGS), catastro ÖREB cantonal, MeteoSuiza (SwissMetNet), Open-Meteo. Consultado: ${new Date().toLocaleString('es-CH')}. Documento orientativo: no sustituye una comprobación urbanística o jurídica ni una autorización de vuelo.</footer>
 <script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`
     const win = window.open('', '_blank')
     if (win) {
@@ -928,6 +954,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     { id: 'weather', label: '🌤️ ¿Puedo volar ahora aquí?', group: 'Sitio', run: () => { goWorkspace('site'); checkWeather() } },
     { id: 'center', label: '🚁 Centro DJI Mini 4 Pro', group: 'Vuelo', keywords: 'checklist baterias perfiles akku profile', run: () => setShowCenter(true) },
     { id: 'terrain', label: '🏔️ Cargar terreno oficial (vista actual)', group: 'Procesar', run: () => { goWorkspace('process'); loadOfficialTerrain('dsm') } },
+    { id: 'surface', label: '🏘️ Superficie oficial CON edificios (0.5 m)', group: 'Procesar', keywords: 'swisssurface3d lidar oberflachenmodell dom', run: () => { goWorkspace('process'); loadOfficialTerrain('dsm', 'surface') } },
+    { id: 'years', label: '🕰️ ¿Cómo era este lugar antes?', group: 'Sitio', keywords: 'historico zeitreise luftbild', run: () => { goWorkspace('site'); loadOrthoYears() } },
     { id: 'contours', label: '〰️ Curvas de nivel', group: 'Medir', keywords: 'hohenlinien contour', run: () => { goWorkspace('measure'); toggleContours() } },
     { id: 'slope', label: '📐 Mapa de pendientes', group: 'Medir', keywords: 'neigung gefalle slope', run: () => { goWorkspace('measure'); toggleSlope() } },
     { id: '3d', label: '🧊 Vista 3D del terreno', group: 'Medir', run: () => (mapRef.current?.getDSM() ? setShow3D(true) : setStatus(t('⚠️ Carga primero un DSM (vuelo procesado o terreno oficial) para este análisis.'))) },
@@ -1058,6 +1086,24 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
 
         {tab === 'site' && (
           <>
+            <section className="block">
+              <label className="block-label">{t('🕰️ Ortofotos históricas')}</label>
+              <button onClick={loadOrthoYears} data-testid="btn-years">
+                {orthoYears ? t('🕰️ Actualizar años de este lugar') : t('🕰️ ¿Cómo era este lugar antes?')}
+              </button>
+              {orthoYears && (
+                <div className="year-chips">
+                  <button className={orthoYear == null ? 'mini lang-active' : 'mini'} onClick={() => pickOrthoYear(null)}>{t('hoy')}</button>
+                  {orthoYears.map((y) => (
+                    <button key={y.year} className={orthoYear === y.year ? 'mini lang-active' : 'mini'} title={`${y.gsd ?? ''} ${y.color ? '' : 'B/N'}`} onClick={() => pickOrthoYear(y.year)}>
+                      {y.year}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="hint">{t('Vuelos fotográficos oficiales de swisstopo en este punto, desde 1926: ve cómo cambiaron la parcela, el tejado o la obra.')}</p>
+            </section>
+
             <section className="block">
               <button
                 onClick={() => {
@@ -1215,10 +1261,19 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 {plan.result.durationMin > 25 && (
                   <p className="hint">{t('⚠️ Supera una batería (~30 min reales). Divide la zona en dos vuelos.')}</p>
                 )}
+                <div className="row small">
+                  <span>{t('Formato')}</span>
+                  <select value={missionFormat} data-testid="mission-format" onChange={(e) => { setMissionFormat(e.target.value); localStorage.setItem('workpulse.missionFormat', e.target.value) }}>
+                    <option value="fly-straight">{t('DJI Fly nativo · recto con parada')}</option>
+                    <option value="fly-curved">{t('DJI Fly nativo · trazado curvo')}</option>
+                    <option value="legacy">{t('Formato anterior (v0.1)')}</option>
+                  </select>
+                </div>
                 <button
                   disabled={plan.result.tooMany}
                   onClick={() => downloadMissionKMZ(current.name, plan.result.waypoints, {
                     ...plan.params,
+                    format: missionFormat,
                     altitude: plan.result.terrain
                       ? Math.max(...plan.result.waypoints.map((w) => w.alt))
                       : plan.params.altitude,
@@ -1227,9 +1282,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                   {t('💾 Descargar misión KMZ (DJI Fly)')}
                 </button>
                 <p className="hint">
-                  Instálala en el mando reemplazando el archivo de una misión creada
-                  en DJI Fly (guía: <code>docs/PLAN-DE-VUELO.md</code>). Verifica el
-                  primer vuelo visualmente.
+                  {t('Instálala en el mando sustituyendo el archivo de una misión creada en DJI Fly. ⚠️ Formato reconstruido a partir de archivos reales de DJI Fly, aún SIN validar en nuestro Mini 4 Pro: haz primero la «prueba 0» (docs/FIELD_TESTS.md) en campo abierto, a baja altura y con el dedo en el botón de pausa. Con «recto con parada», no vuelvas a guardar la misión en el mando: DJI Fly puede desordenar los puntos.')}
                 </p>
               </section>
             )}
@@ -1278,7 +1331,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 <button
                   disabled={orbit.result.tooMany}
                   onClick={() => downloadMissionKMZ(`${current.name}-orbita`, orbit.result.waypoints, {
-                    altitude: orbit.result.maxAlt, speed: orbit.params.speed,
+                    altitude: orbit.result.maxAlt, speed: orbit.params.speed, format: missionFormat,
                   })}
                 >
                   {t('💾 Descargar misión órbita (KMZ)')}
@@ -1436,6 +1489,12 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             <button onClick={() => loadOfficialTerrain('prev')}>
               {t('🏔️→⏮️ Terreno oficial como base de comparación')}
             </button>
+            <button onClick={() => loadOfficialTerrain('dsm', 'surface')} data-testid="btn-surface">
+              {t('🏘️ Superficie oficial CON edificios (0.5 m)')}
+            </button>
+            <p className="hint">
+              {t('swissSURFACE3D (LiDAR oficial, 0.5 m/px): tejados, edificios y árboles sin volar. Acerca el mapa a la casa (máx. 0.6 km²; ~13 MB por km²). Es un vuelo LiDAR de hace unos años: no refleja obras recientes.')}
+            </p>
             <p className="hint">
               swissALTI3D (2 m/px): mide volúmenes, perfiles y 3D en cualquier
               punto de Suiza <b>sin necesidad de vuelo</b>. O cárgalo como base
@@ -1773,6 +1832,19 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               <div className="intel-row">
                 ☀️ Techo: {intel.solar.klasseText} · {intel.solar.areaM2?.toFixed(0)} m² ·{' '}
                 {Math.round(intel.solar.yearlyKWh ?? 0).toLocaleString('es-CH')} kWh/año
+              </div>
+            )}
+            {(intel.soilClass || intel.radonPct != null || intel.geology) && (
+              <div className="intel-row">
+                🪨 {intel.geology?.litho ?? intel.geology?.description ?? ''}
+                {intel.soilClass ? ` · ${t('Clase de terreno sísmico (SIA 261)')}: ${intel.soilClass}` : ''}
+                {intel.radonPct != null ? ` · ${t('radón')}: ${intel.radonPct} %` : ''}
+              </div>
+            )}
+            {(intel.isos || intel.heritage?.length > 0) && (
+              <div className="intel-row">
+                🏛️ {intel.isos ? `ISOS ${intel.isos.name} (${t('sitio protegido a menos de 500 m')})` : ''}
+                {intel.heritage?.length > 0 ? ` · ${t('Bienes culturales KGS')}: ${intel.heritage.map((h) => h.name).join(', ')}` : ''}
               </div>
             )}
             {intel.weather && (

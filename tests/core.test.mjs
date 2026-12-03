@@ -3,7 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mPerDegLat, mPerDegLon } from '../src/lib/geo.js'
 import { wgs84ToLV95, lv95ToWGS84 } from '../src/lib/swiss.js'
-import { planGrid, planOrbit, applyTerrainFollow, buildWaylinesWPML, MINI4PRO } from '../src/lib/mission.js'
+import { planGrid, planOrbit, applyTerrainFollow, buildWaylinesWPML, buildFlyMission, buildMissionKMZ, MINI4PRO } from '../src/lib/mission.js'
+import { unzipSync, strFromU8 } from 'fflate'
 import { computeVolume, computeCutFill, computeVolumeDiff, sampleRasterAt } from '../src/lib/raster.js'
 import { computeHomography, applyH } from '../src/lib/homography.js'
 import { parseFlightLog } from '../src/lib/logbook.js'
@@ -162,4 +163,49 @@ test('mosaico de tejas swissALTI3D: recorte alineado al píxel', () => {
   assert.equal(m.height, 10)
   assert.deepEqual([...m.values[0][0]], [100, 100, 100, 100, 100, 200, 200, 200, 200, 200])
   assert.equal(m.projection, 2056)
+})
+
+test('misión en dialecto nativo de DJI Fly: dos archivos, orden de elementos e ids únicos', () => {
+  const c = ringM([[0, 0]])[0]
+  const orbit = planOrbit(c, { radius: 12, buildingHeightM: 6, photosPerOrbit: 12 }).waypoints
+  const { template, waylines } = buildFlyMission(orbit, { speed: 2.5, now: 1796292000000 })
+  for (const xml of [template, waylines]) {
+    assert.match(xml, /xmlns:wpml="http:\/\/www\.uav\.com\/wpmz\/1\.0\.2"/)
+    assert.match(xml, /<wpml:droneEnumValue>68<\/wpml:droneEnumValue>/)
+    assert.ok(!xml.includes('globalRTHHeight') && !xml.includes('payloadInfo') && !xml.includes('<!--'))
+  }
+  assert.match(template, /<wpml:author>fly<\/wpml:author>\s*<wpml:createTime>1796292000000</)
+  assert.ok(!template.includes('<Folder>') && !template.includes('Placemark'))
+  assert.match(waylines, /<wpml:distance>0<\/wpml:distance>\s*<wpml:duration>0<\/wpml:duration>\s*<wpml:autoFlightSpeed>2\.5</)
+  const pms = waylines.split('<Placemark>').slice(1)
+  assert.equal(pms.length, 36)
+  const order = ['<Point>', '<wpml:index>', '<wpml:executeHeight>', '<wpml:waypointSpeed>', '<wpml:waypointHeadingParam>', '<wpml:waypointTurnParam>', '<wpml:useStraightLine>', '<wpml:actionGroup>', '<wpml:waypointGimbalHeadingParam>']
+  for (const pm of pms) {
+    const pos = order.map((tag) => pm.indexOf(tag))
+    assert.ok(pos.every((v, i) => v >= 0 && (i === 0 || v > pos[i - 1])), 'orden de elementos del Placemark')
+    assert.equal((pm.match(/<wpml:waypointHeading(Mode|Angle|AngleEnable|PathMode|PoiIndex)>|<wpml:waypointPoiPoint>/g) ?? []).length, 6)
+    assert.match(pm, /<coordinates>\n\s+\d+\.\d{10,},\d+\.\d{10,}\n\s+<\/coordinates>/)
+    assert.match(pm, /smoothTransition[\s\S]*<wpml:waypointHeadingAngleEnable>1</)
+    assert.match(pm, /gimbalRotate[\s\S]*takePhoto/)
+    assert.match(pm, /<wpml:actionGroupMode>sequence</)
+  }
+  const ids = (re) => [...waylines.matchAll(re)].map((m) => +m[1])
+  const aIds = ids(/<wpml:actionId>(\d+)</g)
+  const gIds = ids(/<wpml:actionGroupId>(\d+)</g)
+  assert.deepEqual(aIds, aIds.map((_, i) => i + 1))
+  assert.deepEqual(gIds, gIds.map((_, i) => i + 1))
+
+  // Rejilla nadir: gimbal solo en el primer punto; trazado curvo nativo.
+  const grid = buildFlyMission(ringM([[0, 0], [20, 0], [40, 0]]), { path: 'curved', altitude: 60 }).waylines
+  assert.equal((grid.match(/gimbalRotate</g) ?? []).length, 1)
+  assert.equal((grid.match(/takePhoto</g) ?? []).length, 3)
+  assert.deepEqual([...grid.matchAll(/<wpml:waypointTurnMode>(\w+)</g)].map((m) => m[1]), ['toPointAndStopWithContinuityCurvature', 'toPointAndPassWithContinuityCurvature', 'toPointAndStopWithContinuityCurvature'])
+  assert.ok(!grid.includes('<wpml:useStraightLine>1<') && grid.includes('<wpml:executeHeight>60<'))
+  assert.match(buildFlyMission(ringM([[0, 0], [20, 0]])).waylines, /toPointAndStopWithDiscontinuityCurvature[\s\S]*<wpml:useStraightLine>1</)
+
+  // KMZ: template.kml primero; el formato anterior sigue disponible.
+  assert.deepEqual(Object.keys(unzipSync(buildMissionKMZ(orbit))), ['wpmz/template.kml', 'wpmz/waylines.wpml'])
+  const legacy = unzipSync(buildMissionKMZ(orbit, { format: 'legacy' }))
+  assert.deepEqual(Object.keys(legacy), ['wpmz/waylines.wpml'])
+  assert.ok(strFromU8(legacy['wpmz/waylines.wpml']).includes('www.dji.com/wpmz'))
 })

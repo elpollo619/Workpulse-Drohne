@@ -8,6 +8,8 @@ import { roofTakeoff, buildRoofReportHTML, compass } from '../src/lib/roof.js'
 import { recommendCapture, gsdCM, distanceForGSD, PROFILES, PHOTO_MODES } from '../src/lib/profiles.js'
 import { PREFLIGHT, PREFLIGHT_KEYS, fleetTotals, fleetWarnings, defaultFleet } from '../src/lib/fleet.js'
 import { DE } from '../src/lib/i18n.js'
+import { findRealEstate, CANTON_ENDPOINTS } from '../src/lib/oereb.js'
+import { pickNewestAssets, SWISS_RASTERS, mosaicTiles } from '../src/lib/terrain.js'
 import { MINI4PRO, MAX_WAYPOINTS, planGrid } from '../src/lib/mission.js'
 import { ringM, near } from './helpers.mjs'
 
@@ -102,4 +104,34 @@ test('centro del drone: checklist bilingüe y totales', () => {
 
 test('alemán suizo: ninguna traducción contiene ß', () => {
   for (const [k, v] of Object.entries(DE)) assert.ok(!/ß/.test(v), `ß en la traducción de "${k}"`)
+})
+
+test('ÖREB: el extracto se localiza en cualquiera de las envolturas cantonales', () => {
+  const re = { RestrictionOnLandownership: [] }
+  assert.equal(findRealEstate({ GetExtractByIdResponse: { extract: { RealEstate: re } } }), re)
+  assert.equal(findRealEstate({ GetExtractByIdResponse: { Extract: { RealEstate: re } } }), re)
+  assert.equal(findRealEstate({ schemaLocation: 'x', Extract: { RealEstate: re } }), re)
+  assert.equal(findRealEstate({ foo: 1 }), null)
+  assert.ok(Object.keys(CANTON_ENDPOINTS).includes('BE') && Object.values(CANTON_ENDPOINTS).every((u) => u.startsWith('https://')))
+})
+
+test('modelos oficiales: edición más reciente por teja y asset correcto por producto', () => {
+  const item = (id, files) => ({ id, bbox: [7.43, 46.94, 7.45, 46.95], assets: Object.fromEntries(files.map((f) => [f, { href: `https://data.geo.admin.ch/x/${f}` }])) })
+  const b = { west: 7.44, south: 46.945, east: 7.445, north: 46.948 }
+  const alti = [
+    item('swissalti3d_2019_2600-1199', ['swissalti3d_2019_2600-1199_2_2056_5728.tif', 'swissalti3d_2019_2600-1199_0.5_2056_5728.tif']),
+    item('swissalti3d_2025_2600-1199', ['swissalti3d_2025_2600-1199_2_2056_5728.tif', 'swissalti3d_2025_2600-1199_0.5_2056_5728.tif', 'swissalti3d_2025_2600-1199_0.5_2056_5728.xyz.zip']),
+  ]
+  assert.deepEqual(pickNewestAssets(alti, SWISS_RASTERS.terrain, b).map((x) => x.href.split('/').pop()), ['swissalti3d_2025_2600-1199_2_2056_5728.tif'])
+  assert.deepEqual(pickNewestAssets(alti, SWISS_RASTERS.terrain05, b).map((x) => x.href.split('/').pop()), ['swissalti3d_2025_2600-1199_0.5_2056_5728.tif'])
+  const surf = [item('swisssurface3d-raster_2023_2600-1199', ['swisssurface3d-raster_2023_2600-1199_0.5_2056_5728.tif', 'swisssurface3d-raster_2023_2600-1199_0.5_2056_5728.xyz.zip'])]
+  const got = pickNewestAssets(surf, SWISS_RASTERS.surface, b)
+  assert.equal(got[0].year, 2023)
+  assert.ok(got[0].href.endsWith('_0.5_2056_5728.tif'))
+  // Una teja que solo toca el borde no se descarga.
+  assert.equal(pickNewestAssets([{ ...surf[0], bbox: [7.445, 46.94, 7.46, 46.95] }], SWISS_RASTERS.surface, b).length, 0)
+  // Mosaico a 0,5 m.
+  const tile = { values: [Array.from({ length: 2000 }, () => new Float32Array(2000).fill(555))], xmin: 2600000, xmax: 2601000, ymin: 1199000, ymax: 1200000, pixelWidth: 0.5, pixelHeight: 0.5, noDataValue: -9999 }
+  const m = mosaicTiles([tile], { e0: 2600100, n0: 1199100, e1: 2600110, n1: 1199105 }, 0.5)
+  assert.deepEqual([m.width, m.height, m.pixelWidth, m.values[0][0][0]], [20, 10, 0.5, 555])
 })

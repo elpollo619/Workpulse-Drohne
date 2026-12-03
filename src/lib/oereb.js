@@ -5,14 +5,36 @@
 // con un proyecto o un cliente.
 //
 // El ÖREB es federado: cada cantón hospeda su propio servicio REST (mismo
-// estándar). Aquí se implementa Berna (verificado); fuera de BE se devuelve
-// el estado con enlace al portal cantonal en vez de fallar.
+// estándar). Están cableados los 10 cantones cuyo servicio responde en JSON
+// con CORS abierto (verificados); en el resto se devuelve el estado con
+// enlace al portal en vez de fallar.
 
 import { fetchParcelAt } from './swiss.js'
 
-// Endpoints de extracto por cantón (se ampliará según haga falta).
-const CANTON_ENDPOINTS = {
+// Servicios cantonales de extracto (estándar ÖREB v2, JSON y CORS abierto).
+// Verificados con una llamada real el 2026-12-03 (ver docs/SWISS_GEODATA.md §5).
+// El resto de cantones no ofrece CORS o solo XML: se enlaza su portal.
+export const CANTON_ENDPOINTS = {
   BE: 'https://www.oereb2.apps.be.ch',
+  ZH: 'https://maps.zh.ch/oereb/v2',
+  LU: 'https://svc.geo.lu.ch/oereb',
+  UR: 'https://prozessor-oereb.ur.ch/oereb',
+  AG: 'https://api.geo.ag.ch/v2/oereb',
+  TG: 'https://map.geo.tg.ch/services/oereb',
+  TI: 'https://crdpp.geo.ti.ch/oereb2',
+  VS: 'https://rdppf.apps.vs.ch',
+  GE: 'https://rdppf.app.ge.ch/oereb',
+}
+
+/**
+ * Las implementaciones cantonales envuelven el extracto de formas distintas
+ * ({GetExtractByIdResponse:{extract}}, {…:{Extract}}, {Extract}…): se localiza
+ * el objeto RealEstate esté donde esté.
+ */
+export function findRealEstate(data) {
+  const wrap = data?.GetExtractByIdResponse ?? data
+  const ex = wrap?.extract ?? wrap?.Extract ?? wrap?.Auszug ?? wrap
+  return ex?.RealEstate ?? ex?.realEstate ?? null
 }
 
 // Nombres legibles de los temas ÖREB más frecuentes.
@@ -32,6 +54,7 @@ const THEME_LABELS = {
 
 /** Texto del idioma pedido de una lista [{Language, Text}]. */
 function pickText(arr, lang = 'de') {
+  if (typeof arr === 'string') return arr
   if (!Array.isArray(arr)) return null
   return (arr.find((x) => x.Language === lang) ?? arr.find((x) => x.Language === 'de') ?? arr[0])?.Text ?? null
 }
@@ -61,18 +84,21 @@ export async function fetchOerebExtract(lng, lat) {
 
   try {
     const res = await fetch(`${base}/extract/json?EGRID=${encodeURIComponent(parcel.egrid)}&GEOMETRY=false`, {
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(20000),
     })
     if (!res.ok) throw new Error(`ÖREB HTTP ${res.status}`)
     const data = await res.json()
-    const raw = data?.GetExtractByIdResponse?.extract?.RealEstate?.RestrictionOnLandownership ?? []
+    const realEstate = findRealEstate(data)
+    if (!realEstate) throw new Error('extracto ÖREB con formato no reconocido')
+    const raw = realEstate.RestrictionOnLandownership ?? []
 
     // Dedup por (tema + texto de leyenda).
     const seen = new Set()
     const restrictions = []
     for (const r of raw) {
-      const theme = r?.Theme?.Code ?? '—'
-      const text = pickText(r.LegendText)
+      const themeText = pickText(r?.Theme?.Text)
+      const theme = r?.Theme?.Code ?? r?.Theme?.SubCode ?? themeText ?? '—'
+      const text = pickText(r.LegendText) ?? pickText(r.Information)
       const key = `${theme}|${text}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -81,7 +107,7 @@ export async function fetchOerebExtract(lng, lat) {
       const normalized = theme.replace(/^ch\.[A-Z]{2}\./, 'ch.')
       restrictions.push({
         theme,
-        themeLabel: THEME_LABELS[theme] ?? THEME_LABELS[normalized] ?? { es: theme, de: theme },
+        themeLabel: THEME_LABELS[theme] ?? THEME_LABELS[normalized] ?? { es: themeText ?? theme, de: themeText ?? theme },
         text,
         office: pickText(r.ResponsibleOffice),
       })

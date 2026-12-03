@@ -237,7 +237,7 @@ export async function fetchBuildingInfo(lng, lat) {
  * y paisajes protegidos de importancia nacional (BLN).
  */
 export async function fetchTerrainIntel(lng, lat) {
-  const [height, bazl, bauzone, solar, wrz, bln, building] = await Promise.all([
+  const [height, bazl, bauzone, solar, wrz, bln, building, soil, radon, geo, isos, kgs] = await Promise.all([
     fetchSwissHeight(lng, lat),
     identifyAt(lng, lat, 'ch.bazl.einschraenkungen-drohnen', 0),
     identifyAt(lng, lat, 'ch.are.bauzonen', 5),
@@ -245,6 +245,13 @@ export async function fetchTerrainIntel(lng, lat) {
     identifyAt(lng, lat, 'ch.bafu.wrz-wildruhezonen_portal', 5),
     identifyAt(lng, lat, 'ch.bafu.bundesinventare-bln', 5),
     fetchBuildingInfo(lng, lat).catch(() => null),
+    identifyAt(lng, lat, 'ch.bafu.gefahren-baugrundklassen', 0),
+    identifyAt(lng, lat, 'ch.bag.radonkarte', 0),
+    identifyAt(lng, lat, 'ch.swisstopo.geologie-geocover', 0),
+    // ISOS es una capa de puntos: tolerancia de 25 px ≈ 500 m.
+    identifyAt(lng, lat, 'ch.bak.bundesinventar-schuetzenswerte-ortsbilder', 25),
+    // Bienes culturales (KGS) a menos de ~60 m.
+    identifyAt(lng, lat, 'ch.babs.kulturgueter', 3),
   ])
   const { e, n } = wgs84ToLV95(lng, lat)
   return {
@@ -276,8 +283,64 @@ export async function fetchTerrainIntel(lng, lat) {
         }
       : null,
     solar,
+    // Clase de terreno de cimentación sísmica (SIA 261), p.ej. "E".
+    soilClass: soil[0]?.attributes?.bgk ?? null,
+    // Probabilidad (%) de superar el valor de referencia de radón.
+    radonPct: radon[0]?.attributes?.probability_prozent ?? null,
+    geology: geo[0]
+      ? { description: geo[0].attributes?.description_de ?? null, litho: geo[0].attributes?.litho_de ?? null, age: geo[0].attributes?.chrono_de ?? null }
+      : null,
+    // Sitio del inventario federal ISOS en un radio de ~500 m (no es el perímetro exacto).
+    isos: isos[0] ? { name: isos[0].attributes?.name ?? null, nr: isos[0].attributes?.nummer ?? null, url: isos[0].attributes?.url ?? null } : null,
+    heritage: kgs.slice(0, 4).map((k) => ({ name: k.attributes?.beschreibung ?? k.attributes?.label ?? 'KGS', category: k.attributes?.kgs_kategorie ?? null })),
   }
 }
+
+const REFRAME = 'https://geodesy.geo.admin.ch/reframe'
+
+/**
+ * Ondulación del geoide en un punto: N = h(elipsoidal WGS84) − H(LN02), con el
+ * servicio oficial REFRAME de swisstopo (dos llamadas encadenadas). En Suiza
+ * varía de ~46,8 a ~55,1 m, así que una constante puede errar varios metros.
+ * @returns {Promise<number|null>} metros, o null si el servicio no responde
+ */
+export async function fetchGeoidOffset(lng, lat, heightLN02 = 500) {
+  if (!isInSwitzerland(lng, lat)) return null
+  const { e, n } = wgs84ToLV95(lng, lat)
+  const q = (alt) => `?easting=${e.toFixed(2)}&northing=${n.toFixed(2)}&altitude=${alt}&format=json`
+  try {
+    const r1 = await fetch(`${REFRAME}/ln02tobessel${q(heightLN02)}`, { signal: AbortSignal.timeout(8000) })
+    if (!r1.ok) return null
+    const hBessel = parseFloat((await r1.json()).altitude)
+    const r2 = await fetch(`${REFRAME}/lv95towgs84${q(hBessel)}`, { signal: AbortSignal.timeout(8000) })
+    if (!r2.ok) return null
+    const hWGS = parseFloat((await r2.json()).altitude)
+    const N = hWGS - heightLN02
+    return Number.isFinite(N) && N > 40 && N < 60 ? N : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Años con ortofoto histórica REAL en un punto (SWISSIMAGE «viaje en el
+ * tiempo»): el WMTS acepta cualquier año, pero rellena con el vuelo más
+ * cercano; esta consulta dice cuáles existen de verdad aquí.
+ * @returns {Promise<Array<{year:number, gsd:string|null, color:boolean}>>} ascendente
+ */
+export async function fetchOrthoYears(lng, lat) {
+  const rows = await identifyAt(lng, lat, 'ch.swisstopo.swissimage-product.metadata', 0)
+  const byYear = new Map()
+  for (const r of rows) {
+    const y = Number(r.attributes?.flightyear ?? r.attributes?.bgdi_flugjahr)
+    if (Number.isFinite(y) && y > 1900) byYear.set(y, { year: y, gsd: r.attributes?.gsd ?? null, color: r.attributes?.colormode !== 'BW' })
+  }
+  return [...byYear.values()].sort((a, b) => a.year - b.year)
+}
+
+/** URL de teselas de la ortofoto de un año concreto (o 'current'). */
+export const orthoYearURL = (year) =>
+  `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/${year}/3857/{z}/{x}/{y}.jpeg`
 
 /**
  * Datos solares oficiales del techo en un punto (BFE/sonnendach.ch), vía la

@@ -1,4 +1,4 @@
-// 🏔️ Terreno oficial sin volar: descarga las tejas swissALTI3D (COG de 2 m/px,
+// 🏔️ Modelos oficiales sin volar: descarga las tejas swissALTI3D (COG de 2 m/px,
 // open data de swisstopo vía su API STAC) que cubren una zona y las une en un
 // DSM en memoria con la misma forma que un georaster parseado. Así todas las
 // herramientas existentes (volumen, 3D, comparación, muestreo) funcionan en
@@ -9,25 +9,60 @@
 import parseGeoraster from 'georaster'
 import { wgs84ToLV95, isInSwitzerland } from './swiss.js'
 
-const STAC_ITEMS =
-  'https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d/items'
+const STAC = 'https://data.geo.admin.ch/api/stac/v0.9/collections'
 
-const RES = 2 // m/px de las tejas usadas
 const NODATA = -9999
 
-/** Superficie máxima descargable de una vez (las tejas son de 1 km²). */
-export const MAX_TERRAIN_KM2 = 6
+/**
+ * Productos oficiales descargables (todos LV95 + alturas LN02, CORS abierto):
+ *  - terrain:  swissALTI3D 2 m — SOLO el suelo (sin edificios ni árboles)
+ *  - surface:  swissSURFACE3D Raster 0,5 m — superficie CON edificios y
+ *              vegetación (LiDAR). Permite medir tejados y alturas sin volar.
+ *  - terrain05: swissALTI3D 0,5 m — suelo fino, pareja del modelo de superficie
+ */
+export const SWISS_RASTERS = {
+  terrain: { collection: 'ch.swisstopo.swissalti3d', idRe: /^swissalti3d_(\d{4})_(\d+-\d+)$/, assetRe: /_2_2056_\d+\.tif$/, res: 2, maxKM2: 6, mbPerTile: 1, surface: false },
+  surface: { collection: 'ch.swisstopo.swisssurface3d-raster', idRe: /^swisssurface3d-raster_(\d{4})_(\d+-\d+)$/, assetRe: /_0\.5_2056_\d+\.tif$/, res: 0.5, maxKM2: 0.6, mbPerTile: 13, surface: true },
+  terrain05: { collection: 'ch.swisstopo.swissalti3d', idRe: /^swissalti3d_(\d{4})_(\d+-\d+)$/, assetRe: /_0\.5_2056_\d+\.tif$/, res: 0.5, maxKM2: 0.6, mbPerTile: 15, surface: false },
+}
+
+/** Superficie máxima descargable de una vez del terreno de 2 m (tejas de 1 km²). */
+export const MAX_TERRAIN_KM2 = SWISS_RASTERS.terrain.maxKM2
+
+/** De los items STAC, la URL del asset pedido de la edición más reciente de cada teja. */
+export function pickNewestAssets(features, product, bounds) {
+  const { west, south, east, north } = bounds
+  // El STAC devuelve también tejas que solo TOCAN el borde; con desigualdad
+  // estricta se descargan únicamente las que aportan celdas al recorte.
+  const overlapping = features.filter(
+    (f) => !f.bbox || (f.bbox[0] < east && f.bbox[2] > west && f.bbox[1] < north && f.bbox[3] > south)
+  )
+  // Cada teja existe en varias ediciones (p.ej. 2019 y 2025) como items
+  // separados: "<producto>_<año>_<E>-<N>". Nos quedamos con la más reciente.
+  const newestByTile = new Map()
+  for (const f of overlapping) {
+    const m = product.idRe.exec(f.id ?? '')
+    const key = m ? m[2] : f.id
+    const year = m ? +m[1] : 0
+    if (!newestByTile.has(key) || year > newestByTile.get(key).year) newestByTile.set(key, { year, f })
+  }
+  return [...newestByTile.values()]
+    .map(({ year, f }) => ({ year, href: Object.values(f.assets ?? {}).find((as) => product.assetRe.test(as.href))?.href }))
+    .filter((x) => x.href)
+}
 
 /**
- * Descarga y une el terreno oficial de un rectángulo WGS84.
+ * Descarga y une un modelo oficial de un rectángulo WGS84.
  * @param {{west:number, south:number, east:number, north:number}} bounds
  * @param {(msg:string)=>void} [onProgress]
- * @returns {Promise<object>} objeto georaster (projection 2056, 2 m/px)
+ * @param {'terrain'|'surface'|'terrain05'} [kind='terrain']
+ * @returns {Promise<object>} objeto georaster (projection 2056)
  */
-export async function fetchSwissTerrainDSM(bounds, onProgress) {
+export async function fetchSwissTerrainDSM(bounds, onProgress, kind = 'terrain') {
+  const product = SWISS_RASTERS[kind]
   const { west, south, east, north } = bounds
   if (!isInSwitzerland(west, south) || !isInSwitzerland(east, north)) {
-    throw new Error('La vista debe estar dentro de Suiza (swissALTI3D solo cubre Suiza).')
+    throw new Error('La vista debe estar dentro de Suiza (los modelos oficiales solo cubren Suiza).')
   }
   const a = wgs84ToLV95(west, south)
   const b = wgs84ToLV95(east, north)
@@ -38,48 +73,33 @@ export async function fetchSwissTerrainDSM(bounds, onProgress) {
     n1: Math.max(a.n, b.n),
   }
   const km2 = ((box.e1 - box.e0) * (box.n1 - box.n0)) / 1e6
-  if (km2 > MAX_TERRAIN_KM2) {
+  if (km2 > product.maxKM2) {
     throw new Error(
-      `Zona demasiado grande (${km2.toFixed(1)} km²; máx. ${MAX_TERRAIN_KM2} km²). Acércate más en el mapa.`
+      `Zona demasiado grande (${km2.toFixed(2)} km²; máx. ${product.maxKM2} km² a ${product.res} m/px). Acércate más en el mapa.`
     )
   }
 
-  onProgress?.('🏔️ Buscando tejas del terreno oficial…')
-  const res = await fetch(`${STAC_ITEMS}?bbox=${west},${south},${east},${north}&limit=100`)
+  onProgress?.('🏔️ Buscando tejas del modelo oficial…')
+  const res = await fetch(`${STAC}/${product.collection}/items?bbox=${west},${south},${east},${north}&limit=100`, { signal: AbortSignal.timeout(15000) })
   if (!res.ok) throw new Error(`swisstopo STAC respondió HTTP ${res.status}`)
   const { features = [] } = await res.json()
-  // El STAC devuelve también tejas que solo TOCAN el borde; con desigualdad
-  // estricta se descargan únicamente las que aportan celdas al recorte.
-  const overlapping = features.filter(
-    (f) => !f.bbox || (f.bbox[0] < east && f.bbox[2] > west && f.bbox[1] < north && f.bbox[3] > south)
-  )
-  // Cada teja existe en varias ediciones (p.ej. 2019 y 2025) como items
-  // separados: "swissalti3d_<año>_<E>-<N>". Nos quedamos con la más reciente.
-  const newestByTile = new Map()
-  for (const f of overlapping) {
-    const m = /^swissalti3d_(\d{4})_(\d+-\d+)$/.exec(f.id ?? '')
-    const key = m ? m[2] : f.id
-    const year = m ? +m[1] : 0
-    if (!newestByTile.has(key) || year > newestByTile.get(key).year) {
-      newestByTile.set(key, { year, f })
-    }
-  }
-  // Cada item trae varios assets; se usa el GeoTIFF de 2 m en LV95.
-  const hrefs = [...newestByTile.values()]
-    .map(({ f }) => Object.values(f.assets ?? {}).find((as) => /_2_2056_\d+\.tif$/.test(as.href))?.href)
-    .filter(Boolean)
-  if (!hrefs.length) throw new Error('swissALTI3D no tiene tejas para esta zona.')
+  const assets = pickNewestAssets(features, product, bounds)
+  if (!assets.length) throw new Error('El modelo oficial no tiene tejas para esta zona.')
 
-  onProgress?.(`🏔️ Descargando ${hrefs.length} teja(s) de terreno oficial (~${hrefs.length} MB)…`)
+  onProgress?.(`🏔️ Descargando ${assets.length} teja(s) (~${assets.length * product.mbPerTile} MB)…`)
   const tiles = await Promise.all(
-    hrefs.map(async (href) => {
+    assets.map(async ({ href }) => {
       const r = await fetch(href)
       if (!r.ok) throw new Error(`Descarga de teja falló (HTTP ${r.status})`)
       return parseGeoraster(await r.arrayBuffer())
     })
   )
   onProgress?.('🏔️ Uniendo tejas…')
-  return mosaicTiles(tiles, box)
+  const g = mosaicTiles(tiles, box, product.res)
+  g.surface = product.surface // true = incluye edificios y vegetación
+  g.kind = kind
+  g.year = Math.max(...assets.map((x) => x.year))
+  return g
 }
 
 /**
@@ -88,8 +108,9 @@ export async function fetchSwissTerrainDSM(bounds, onProgress) {
  * descargadas.
  * @param {Array<object>} tiles  georasters (projection 2056, 2 m/px)
  * @param {{e0:number, n0:number, e1:number, n1:number}} box  recorte en LV95
+ * @param {number} [RES=2]  resolución de las tejas en m/px
  */
-export function mosaicTiles(tiles, { e0, n0, e1, n1 }) {
+export function mosaicTiles(tiles, { e0, n0, e1, n1 }, RES = 2) {
   // Rejilla de salida alineada al píxel para que las tejas encajen exactas.
   const xmin = Math.floor(e0 / RES) * RES
   const ymax = Math.ceil(n1 / RES) * RES
