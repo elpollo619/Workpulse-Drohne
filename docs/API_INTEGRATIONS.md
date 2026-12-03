@@ -216,3 +216,4 @@ etc.); condiciones en [SWISS_GEODATA.md](SWISS_GEODATA.md) §8. Privacidad: a es
 coordenada consultada; ninguna foto ni dato de cliente.
 
 | Mapa de peligros naturales (v0.4) | `geodienste.ch/db/gefahrenkarten_v1_3_0/deu` WFS, capa `ms:synoptisches_gefahrengebiet`, GeoJSON | `swiss.js` · `fetchHazardAt` | Recuadro de 4 m alrededor del punto | 12 s | «Sin dato» |
+| Seguridad de la ruta (v0.7) | identify por recuadro: `ch.swisstopo.swisstlm3d-gewaessernetz`, `ch.bfe.elektrische-anlagen_ueber_36`, `ch.bazl.luftfahrthindernis`; más el modelo de superficie de la ruta | `swiss.js` · `identifyEnvelope`; `safety.js` | Recuadro de la ruta | 8 s | El aviso correspondiente se omite |
