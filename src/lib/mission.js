@@ -276,6 +276,73 @@ export function planOrbit(center, opts = {}) {
   }
 }
 
+/**
+ * 🧱 Barrido vertical de fachada: el dron recorre un plano paralelo al muro en
+ * franjas horizontales (serpentina), siempre mirando perpendicular a la
+ * fachada y con la cámara horizontal. Da fotos frontales con solape, que son
+ * las que sirven para el plano de fachada y para reconstruir el muro en 3D.
+ *
+ * @param {[number,number]} a  un extremo de la fachada [lng, lat]
+ * @param {[number,number]} b  el otro extremo
+ * @param {object} [o]
+ * @param {number} [o.distance=8]   separación del muro en m
+ * @param {number} [o.heightM=8]    altura de la fachada en m
+ * @param {number} [o.minAlt=2.5]   altura de la franja más baja
+ * @param {number} [o.overlap=0.7]  solape entre fotos (horizontal y vertical)
+ * @param {boolean} [o.flip=false]  volar por el otro lado de la línea
+ * @param {number} [o.speed=1.5]
+ */
+export function planFacadeScan(a, b, o = {}) {
+  const { distance = 8, heightM = 8, minAlt = 2.5, overlap = 0.7, flip = false, speed = 1.5 } = o
+  const cam = MINI4PRO
+  const lat0 = (a[1] + b[1]) / 2
+  const kx = metersPerDegLon(lat0)
+  const ky = mPerDegLat(lat0)
+  const dx = (b[0] - a[0]) * kx
+  const dy = (b[1] - a[1]) * ky
+  const len = Math.hypot(dx, dy)
+  if (len < 0.5) return null
+  const ux = dx / len
+  const uy = dy / len
+  // Normal hacia el lado de vuelo (izquierda del sentido a→b; flip = derecha).
+  const side = flip ? -1 : 1
+  const nx = -uy * side
+  const ny = ux * side
+  // El dron mira hacia el muro: rumbo = dirección opuesta a la normal.
+  let heading = (Math.atan2(-nx, -ny) * 180) / Math.PI
+  if (heading > 180) heading -= 360
+
+  const fw = (cam.sensorWidthMM * distance) / cam.focalMM // huella horizontal sobre el muro
+  const fh = (cam.sensorHeightMM * distance) / cam.focalMM // huella vertical
+  const stepH = fw * (1 - overlap)
+  const stepV = fh * (1 - overlap)
+  const cols = Math.max(2, Math.ceil(len / stepH) + 1)
+  const top = Math.max(minAlt, heightM - fh / 2 + stepV / 2) // la franja alta cubre el borde superior
+  const rows = Math.max(1, Math.ceil((top - minAlt) / stepV) + 1)
+  const round1 = (v) => Math.round(v * 10) / 10
+
+  const waypoints = []
+  for (let r = 0; r < rows; r++) {
+    const alt = rows === 1 ? Math.max(minAlt, heightM / 2) : minAlt + (r * (top - minAlt)) / (rows - 1)
+    for (let c = 0; c < cols; c++) {
+      const cc = r % 2 === 0 ? c : cols - 1 - c
+      const t = (cc * len) / (cols - 1)
+      const x = ux * t + nx * distance
+      const y = uy * t + ny * distance
+      waypoints.push({ lng: a[0] + x / kx, lat: a[1] + y / ky, alt: round1(alt), headingDeg: round1(heading), gimbalPitchDeg: 0, level: r })
+    }
+  }
+  const distanceM = rows * len + (rows > 1 ? top - minAlt : 0)
+  return {
+    waypoints, rows, cols, photoCount: waypoints.length,
+    gsdCM: (cam.sensorWidthMM * distance * 100) / (cam.focalMM * cam.imageWidthPX),
+    footprintWM: fw, footprintHM: fh, lengthM: len, headingDeg: round1(heading),
+    distanceM, durationMin: (distanceM / speed + waypoints.length * 3 + 60) / 60,
+    maxAlt: Math.max(...waypoints.map((w) => w.alt)),
+    tooMany: waypoints.length > MAX_WAYPOINTS,
+  }
+}
+
 const gimbalActionXML = (id, pitch) => `        <wpml:action>
           <wpml:actionId>${id}</wpml:actionId>
           <wpml:actionActuatorFunc>gimbalRotate</wpml:actionActuatorFunc>

@@ -23,7 +23,8 @@ import { exportGeoJSON, exportPointsCSV, exportGCP, exportGPX, exportKML } from 
 import { openPrintableReport } from './lib/report.js'
 import { fmtDistance, fmtArea, fmtVolume, lineLengthMeters, polygonMetrics } from './lib/measure.js'
 import { computeVolume, computeVolumeDiff, computeCutFill } from './lib/raster.js'
-import { planGrid, planOrbit, applyTerrainFollow, downloadMissionKMZ } from './lib/mission.js'
+import { planGrid, planOrbit, planFacadeScan, applyTerrainFollow, downloadMissionKMZ } from './lib/mission.js'
+import { buildHouseDXF } from './lib/house3d.js'
 import { analyzeBitmap, analyzeTrack, flagBlurry } from './lib/quality.js'
 import { parseFlightLog, fmtDuration, exportLogbookCSV } from './lib/logbook.js'
 import { t, useLang, setLang, getLang } from './lib/i18n.js'
@@ -50,6 +51,7 @@ const TOOLS = [
   { id: 'roof', label: '🏠 Faldón de cubierta', hint: 'Dibuja el contorno de un faldón: pendiente, orientación y superficie real (Dachaufmass)' },
   { id: 'plan', label: '🛫 Plan de vuelo', hint: 'Dibuja la zona a mapear; se genera la rejilla y la misión KMZ' },
   { id: 'orbit', label: '🏠 Órbita fachadas', hint: 'Toca el centro del edificio: 3 órbitas a distintas alturas para fachadas, ventanas y techo' },
+  { id: 'facadefly', label: '🧱 Barrido de fachada', hint: 'Traza una línea a lo largo de la fachada (dos puntos): el dron la recorre en franjas, de frente y con solape' },
   { id: 'solar', label: '☀️ Techo solar', hint: 'Toca un techo: informe solar oficial (sonnendach.ch) al instante' },
   { id: 'intel', label: '🧠 Radiografía', hint: 'Toca cualquier punto: dossier oficial completo del sitio en un segundo' },
 ]
@@ -73,7 +75,7 @@ const LOGO = (
 // Espacios de trabajo: cada uno muestra solo lo que hace falta para esa fase.
 const WORKSPACES = [
   { id: 'site', icon: '📍', label: 'Sitio', hint: 'Analizar el emplazamiento con datos oficiales', tools: ['pan', 'intel', 'solar'] },
-  { id: 'fly', icon: '🛫', label: 'Vuelo', hint: 'Planificar, comprobar y registrar vuelos', tools: ['pan', 'plan', 'orbit'] },
+  { id: 'fly', icon: '🛫', label: 'Vuelo', hint: 'Planificar, comprobar y registrar vuelos', tools: ['pan', 'plan', 'orbit', 'facadefly'] },
   { id: 'process', icon: '⚙️', label: 'Procesar', hint: 'Fotos → ortofoto y modelos; cargar datos', tools: ['pan'] },
   { id: 'measure', icon: '📐', label: 'Medir', hint: 'Distancias, superficies, volúmenes, cubiertas y análisis del terreno', tools: ['pan', 'distance', 'area', 'volume', 'point', 'roof'] },
   { id: 'deliver', icon: '📄', label: 'Entregar', hint: 'Planos, informes, exportaciones y maquetas', tools: ['pan'] },
@@ -126,6 +128,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [plan, setPlan] = useState(null) // { ring, params, result }
   const [orbit, setOrbit] = useState(null) // { center, params, result }
+  const [fscan, setFscan] = useState(null) // barrido de fachada { a, b, params, result }
   const [qa, setQa] = useState(null) // control de calidad del vuelo
   const [weather, setWeather] = useState(null) // condiciones de vuelo
   const [weatherBusy, setWeatherBusy] = useState(false)
@@ -443,7 +446,7 @@ export default function App() {
     if (window.innerWidth < 768) setSidebarOpen(false)
   }
 
-  const isDrawingTool = ['distance', 'area', 'volume', 'plan', 'roof'].includes(tool)
+  const isDrawingTool = ['distance', 'area', 'volume', 'plan', 'roof', 'facadefly'].includes(tool)
 
   // Atajos de teclado durante el dibujo: Esc reinicia, Retroceso deshace punto,
   // Enter termina.
@@ -602,6 +605,8 @@ export default function App() {
       await handlePoint(coords)
     } else if (drawTool === 'roof') {
       handleRoof(coords)
+    } else if (drawTool === 'facadefly') {
+      if (coords.length >= 2) updateFscan(coords[0], coords[coords.length - 1], fscan?.params)
     } else if (drawTool === 'plan') {
       updatePlan(coords, plan?.params)
     } else if (drawTool === 'orbit') {
@@ -802,6 +807,43 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     const result = planOrbit(center, p)
     setOrbit({ center, params: p, result })
     mapRef.current?.drawOrbit(center, p.radius, result.waypoints)
+  }
+
+  // 🧱 Barrido vertical de una fachada.
+  function updateFscan(a, b, params) {
+    const p = { distance: 8, heightM: 8, flip: false, speed: 1.5, ...params }
+    const result = planFacadeScan(a, b, p)
+    if (!result) return setStatus(t('⚠️ La línea de la fachada es demasiado corta.'))
+    setFscan({ a, b, params: p, result })
+    mapRef.current?.drawFlightPlan([a, b], result.waypoints)
+  }
+  function clearFscan() {
+    setFscan(null)
+    mapRef.current?.clearFlightPlan()
+  }
+
+  // 🏠 Casa en 3D para CAD: tejado (faldones medidos) + paredes hasta el terreno.
+  async function exportHouse3D() {
+    const facets = (current.roof?.facets ?? []).filter((f) => f.source !== 'manual')
+    if (!facets.length) return setStatus(t('⚠️ Mide primero los faldones del tejado sobre un modelo (📡). Los faldones con pendiente a mano no tienen cota.'))
+    const v = facets[0].vertices[0]
+    setStatus(t('Consultando la cota del terreno…'))
+    let ground = isInSwitzerland(v.lng, v.lat) ? await fetchSwissHeight(v.lng, v.lat) : null
+    if (ground == null) {
+      const eave = Math.min(...facets.flatMap((f) => f.vertices.map((q) => q.z)))
+      const h = parseFloat((prompt(t('Altura del alero sobre el suelo (m):'), '6') ?? '').replace(',', '.'))
+      if (!Number.isFinite(h)) return setStatus(null)
+      ground = eave - h
+    }
+    const res = buildHouseDXF(facets, ground, { name: current.name })
+    if (!res) return setStatus(t('⚠️ No se pudo generar la casa 3D.'))
+    const url = URL.createObjectURL(new Blob([res.dxf], { type: 'application/dxf' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${current.name.replace(/[^a-zA-Z0-9-_]+/g, '-')}-casa-3d.dxf`
+    a.click()
+    URL.revokeObjectURL(url)
+    setStatus(`🏠 ${t('Casa 3D descargada')}: ${res.roofFaces} ${t('caras de tejado')}, ${res.wallFaces} ${t('paredes')} · ${t('altura')} ${res.heightM.toFixed(1)} m · ${t('Origen local')} E+${res.origin.e} / N+${res.origin.n}`)
   }
 
   function clearOrbit() {
@@ -1075,6 +1117,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
   const commands = [
     ...WORKSPACES.map((w) => ({ id: `ws-${w.id}`, label: `${w.icon} ${t(w.label)}`, group: 'Espacio de trabajo', keywords: t(w.hint), run: () => goWorkspace(w.id) })),
     ...TOOLS.filter((x) => x.id !== 'pan').map((x) => ({ id: `tool-${x.id}`, label: x.label, group: 'Herramienta', keywords: t(x.hint), run: () => activateTool(x.id) })),
+    { id: 'house3d', label: '🏠 Casa 3D para CAD (DXF)', group: 'Entregar', keywords: 'haus gebaude modell archicad', run: exportHouse3D },
     { id: 'weather', label: '🌤️ ¿Puedo volar ahora aquí?', group: 'Sitio', run: () => { goWorkspace('site'); checkWeather() } },
     { id: 'center', label: '🚁 Centro DJI Mini 4 Pro', group: 'Vuelo', keywords: 'checklist baterias perfiles akku profile', run: () => setShowCenter(true) },
     { id: 'terrain', label: '🏔️ Cargar terreno oficial (vista actual)', group: 'Procesar', run: () => { goWorkspace('process'); loadOfficialTerrain('dsm') } },
@@ -1419,6 +1462,47 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               </section>
             )}
 
+            {fscan && (
+              <section className="block plan-panel" data-testid="fscan-panel">
+                <label className="block-label">
+                  {t('🧱 Barrido de fachada')}
+                  <button className="mini" onClick={clearFscan}>{t('✕ quitar')}</button>
+                </label>
+                <div className="row small">
+                  <span>{t('Distancia al muro')}: <b>{fscan.params.distance} m</b></span>
+                  <input type="range" min="3" max="20" step="1" value={fscan.params.distance}
+                    onChange={(e) => updateFscan(fscan.a, fscan.b, { ...fscan.params, distance: +e.target.value })} />
+                </div>
+                <div className="row small">
+                  <span>{t('Altura de la fachada')}: <b>{fscan.params.heightM} m</b></span>
+                  <input type="range" min="3" max="30" step="1" value={fscan.params.heightM}
+                    onChange={(e) => updateFscan(fscan.a, fscan.b, { ...fscan.params, heightM: +e.target.value })} />
+                </div>
+                <div className="row small">
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={fscan.params.flip} data-testid="fscan-flip"
+                      onChange={(e) => updateFscan(fscan.a, fscan.b, { ...fscan.params, flip: e.target.checked })} />
+                    <span>{t('Volar por el otro lado de la línea')}</span>
+                  </label>
+                </div>
+                <div className="plan-stats">
+                  <span>📷 {fscan.result.photoCount} {t('fotos')}</span>
+                  <span>📏 {(fscan.result.gsdCM * 10).toFixed(1)} mm/px</span>
+                  <span>↔ {fscan.result.lengthM.toFixed(1)} m</span>
+                  <span>≡ {fscan.result.rows} {t('franjas')}</span>
+                  <span>⏱️ ~{Math.ceil(fscan.result.durationMin)} min</span>
+                </div>
+                {fscan.result.tooMany && <p className="hint">{t('⚠️ Demasiados waypoints (máx. 200). Aléjate del muro o divide la fachada.')}</p>}
+                <button disabled={fscan.result.tooMany} data-testid="fscan-kmz"
+                  onClick={() => downloadMissionKMZ(`${current.name}-fachada`, fscan.result.waypoints, { altitude: fscan.result.maxAlt, speed: fscan.params.speed, format: missionFormat })}>
+                  {t('💾 Descargar misión de fachada (KMZ)')}
+                </button>
+                <p className="hint">
+                  {t('Los puntos del mapa son la trayectoria del dron, a la distancia elegida del muro. ⚠️ Vuelo cerca de un edificio: comprueba que no haya árboles, cables ni balcones en esa franja, y que la franja más baja (2,5 m) esté libre. Misión sin validar en vuelo real; a mano, vuela las mismas franjas con disparo temporizado.')}
+                </p>
+              </section>
+            )}
+
             {orbit && (
               <section className="block plan-panel">
                 <label className="block-label">
@@ -1652,6 +1736,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               active={tool === 'roof'}
               onChange={(mut) => updateCurrent((p) => { p.roof = mut(structuredClone(p.roof ?? { facets: [], wastePct: 10, prices: {}, counts: {} })); return p })}
               onStatus={setStatus}
+              onHouse={exportHouse3D}
             />
 
             <section className="block">

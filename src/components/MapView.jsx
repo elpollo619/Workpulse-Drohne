@@ -162,9 +162,9 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
       const active = toolRef.current
       map.removeLayer(layer)
 
-      if (active === 'distance') {
+      if (active === 'distance' || active === 'facadefly') {
         const coords = layer.getLatLngs().map((p) => [p.lng, p.lat])
-        onDraw?.({ tool: 'distance', coords })
+        onDraw?.({ tool: active, coords })
       } else if (active === 'area' || active === 'volume' || active === 'plan' || active === 'roof') {
         const ring = layer.getLatLngs()[0].map((p) => [p.lng, p.lat])
         onDraw?.({ tool: active, coords: ring })
@@ -185,6 +185,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
     // Las herramientas de medición siguen activas tras cada trazo (varias
     // medidas seguidas); el plan de vuelo es de un solo polígono.
     if (tool === 'distance') map.pm.enableDraw('Line', { continueDrawing: true })
+    else if (tool === 'facadefly') map.pm.enableDraw('Line')
     else if (tool === 'plan') map.pm.enableDraw('Polygon')
     else if (tool === 'area' || tool === 'volume' || tool === 'roof') map.pm.enableDraw('Polygon', { continueDrawing: true })
     else if (tool === 'point' || tool === 'solar' || tool === 'intel' || tool === 'orbit') map.pm.enableDraw('Marker', { markerStyle: { icon: DefaultIcon } })

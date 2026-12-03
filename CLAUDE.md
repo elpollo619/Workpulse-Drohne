@@ -26,7 +26,7 @@ español; la interfaz es español + alemán suizo.
 
 ## Cómo trabajar
 
-- `npm test` (node:test, 45 pruebas) y `npm run build` antes de cada commit. Toda función de cálculo nueva lleva una
+- `npm test` (node:test, 48 pruebas) y `npm run build` antes de cada commit. Toda función de cálculo nueva lleva una
   prueba de valor exacto en `tests/`.
 - Probar en navegador contra `npx vite preview --port 4173` con Playwright (Chromium en `/opt/pw-browsers/chromium`).
 - Texto de interfaz: la cadena en español es la clave; añadir la traducción en `DE` de `src/lib/i18n.js`.
@@ -53,7 +53,7 @@ Empezar por `AUDIT.md` (estado real), `ROADMAP.md` (qué sigue) y `RESEARCH.md` 
 `FEATURE_MATRIX`, `ARCHITECTURE`, `DESIGN_SYSTEM`, `API_INTEGRATIONS`, `SECURITY`, `TESTING`, `CHANGELOG`,
 `DJI_MINI_4_PRO`, `DJI_COMPATIBILITY`, `DJI_FLIGHT_WORKFLOWS`, `DJI_WPML_NATIVE`, `SWISS_GEODATA`,
 `GITHUB_RESEARCH`, `OPEN_SOURCE_INTEGRATIONS`, `COMPETITOR_ANALYSIS`, `PROCESSING_ENGINE`, `ACCURACY_VALIDATION`,
-`FIELD_TESTS`. Los documentos antiguos (`ARQUITECTURA`, `PLAN-DE-VUELO`, `FLUJO-DE-TRABAJO`, `PRECISION-GCP`,
+`FIELD_TESTS`, `CASA_3D_CAD`. Los documentos antiguos (`ARQUITECTURA`, `PLAN-DE-VUELO`, `FLUJO-DE-TRABAJO`, `PRECISION-GCP`,
 `REFERENCIAS`) se conservan como historia; donde contradigan a los nuevos, valen los nuevos.
 
 ## Pendiente de validar por el usuario

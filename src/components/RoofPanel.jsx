@@ -2,7 +2,7 @@ import { t, getLang, useLang } from '../lib/i18n.js'
 import { roofTakeoff, buildRoofReportHTML, compass, EDGE_TYPES } from '../lib/roof.js'
 
 /** 🏠 Dachaufmass: faldones, longitudes por tipo de arista, cantidades y precios. */
-export default function RoofPanel({ roof, projectName, active, onChange, onStatus }) {
+export default function RoofPanel({ roof, projectName, active, onChange, onStatus, onHouse }) {
   useLang()
   const lang = getLang()
   const facets = roof?.facets ?? []
@@ -83,6 +83,10 @@ export default function RoofPanel({ roof, projectName, active, onChange, onStatu
             <p className="hint"><b>{t('Total preliminar')}: CHF {takeoff.totalCost.toFixed(2)}</b> ({t('sin IVA')})</p>
           )}
           <button onClick={print} data-testid="roof-report">{t('🖨️ Informe de cubierta (PDF)')}</button>
+          <button onClick={onHouse} data-testid="house3d">{t('🏠 Casa 3D para CAD (DXF)')}</button>
+          <p className="hint">
+            {t('Genera un volumen limpio: los faldones medidos como caras planas y paredes verticales hasta el terreno. Es un modelo de masas (sin ventanas ni aleros), ligero y editable en Archicad o Vectorworks.')}
+          </p>
           <p className="hint">
             {t('📡 = medido en el modelo · ✍️ = pendiente a mano · ⚠️ = la zona no es un plano (divídela en faldones). Medición preliminar para ofertas; no sustituye la medición en obra.')}
           </p>

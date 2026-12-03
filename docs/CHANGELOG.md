@@ -1,5 +1,14 @@
 # Registro de cambios
 
+## 0.6.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+- **Barrido de fachada**: nuevo tipo de vuelo. Trazas la línea del muro y el dron lo recorre en franjas, de frente,
+  con cámara horizontal y solape; eliges distancia, altura y lado. Misión KMZ y cifras para volarlo a mano.
+- **Casa 3D para CAD (DXF)**: a partir de los faldones medidos genera un modelo de masas limpio (tejado en caras
+  planas + paredes hasta el terreno), ligero y editable en Archicad o Vectorworks.
+- Guía `docs/CASA_3D_CAD.md`: los tres caminos para llevar una casa a CAD y qué volar para cada uno.
+- Sin validar: ninguna misión se ha volado; el DXF de la casa no se ha abierto en Archicad ni Vectorworks.
+
 ## 0.5.0 — 2026-12-03 (rama de trabajo, **sin publicar**) — rediseño
 
 - **Identidad nueva**: índigo + coral, tipografía más marcada, tarjetas redondeadas, paneles flotantes translúcidos
