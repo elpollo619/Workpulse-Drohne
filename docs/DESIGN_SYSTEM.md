@@ -1,5 +1,11 @@
 # Sistema de diseño
 
+> **v2 (0.5.0, 2026-12-03).** Rediseño completo. La tabla de tokens de más abajo describe la v1; los valores vigentes
+> están al final de `src/styles.css` (bloque «DISEÑO v2»): claro `--bg #f3f4fb`, `--panel #fff`, `--accent #5b5bf0`,
+> `--warm #ff7a45`; oscuro `--bg #0c0e1a`, `--panel #14172a`, `--accent #8583ff`. Barra de iconos con degradado
+> `--rail-a → --rail-b`. Radio base 14 px. Componentes nuevos: `.rail`, `.ws-head`, `.tool` (ficha), `.tool-banner`,
+> `.home-*` (pantalla de inicio, `Launcher.jsx`). Principio añadido: **se empieza por la tarea, no por la herramienta**.
+
 ## Principios
 
 1. **Una fase, una pantalla.** Cinco espacios de trabajo (📍 Sitio · 🛫 Vuelo · ⚙️ Procesar · 📐 Medir · 📄 Entregar);

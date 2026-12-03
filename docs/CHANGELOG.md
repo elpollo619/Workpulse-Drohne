@@ -1,5 +1,15 @@
 # Registro de cambios
 
+## 0.5.0 — 2026-12-03 (rama de trabajo, **sin publicar**) — rediseño
+
+- **Identidad nueva**: índigo + coral, tipografía más marcada, tarjetas redondeadas, paneles flotantes translúcidos
+  sobre el mapa. Tema claro por defecto (el oscuro también se ha rehecho).
+- **Barra lateral de iconos** con los cinco espacios de trabajo (iconos de línea propios); en el móvil pasa abajo.
+- **Pantalla de inicio «¿Qué quieres hacer?»**: 16 tareas en cuatro grupos que abren el espacio de trabajo y la
+  herramienta adecuados. Sustituye a la apertura automática del manual. Se vuelve a ella con el logotipo.
+- **Herramientas como fichas** con icono grande, y **guía sobre el mapa** con la instrucción de la herramienta activa.
+- Sin cambios en cálculos ni en datos guardados.
+
 ## 0.4.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 ### Nuevo
