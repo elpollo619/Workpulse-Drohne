@@ -47,6 +47,21 @@ export function t(s, params) {
 
 // --- Diccionario ES → DE (Schweizer Hochdeutsch) ---
 export const DE = {
+  'Tres pasos: medir la casa con datos oficiales, volar para comprobar y ver el resultado.': 'Drei Schritte: Haus mit amtlichen Daten ausmessen, zur Kontrolle fliegen und das Ergebnis ansehen.',
+  'Medir una casa': 'Ein Haus ausmessen',
+  'Escribe la dirección: lados, superficie, parcela y alturas con datos oficiales. Sin medir ni volar.': 'Adresse eingeben: Seiten, Fläche, Parzelle und Höhen aus amtlichen Daten. Ohne Messen und ohne Flug.',
+  'Calle, número y localidad': 'Strasse, Nummer und Ort',
+  'Volar para comprobar': 'Zur Kontrolle fliegen',
+  'Crea el vuelo del dron sobre la casa medida: rejilla, fotos y tiempo.': 'Erstellt den Drohnenflug über dem ausgemessenen Haus: Raster, Fotos und Zeit.',
+  'Después de medir la casa, crea aquí el vuelo del dron sobre ella. También puedes dibujar la zona tú.': 'Nach dem Ausmessen erstellst du hier den Drohnenflug über dem Haus. Du kannst das Gebiet auch selbst zeichnen.',
+  'Preparar el vuelo': 'Flug vorbereiten',
+  'Ver el resultado': 'Ergebnis ansehen',
+  'Convierte las fotos en modelo o carga el resultado, y mide en pantalla.': 'Fotos in ein Modell umwandeln oder das Ergebnis laden und am Bildschirm messen.',
+  'Abrir el resultado': 'Ergebnis öffnen',
+  'Todas las herramientas': 'Alle Werkzeuge',
+  'Aún no hay ninguna casa medida: mídela primero (paso 1) o dibuja tú la zona a volar.': 'Noch kein Haus ausgemessen: zuerst ausmessen (Schritt 1) oder das Fluggebiet selbst zeichnen.',
+  'Buscando la dirección…': 'Adresse wird gesucht…',
+  '⚠️ No encuentro esa dirección en Suiza. Escríbela con calle, número y localidad.': '⚠️ Diese Adresse finde ich in der Schweiz nicht. Bitte mit Strasse, Nummer und Ort eingeben.',
   'plantas': 'Geschosse',
   '🏡 Casa automática': '🏡 Haus automatisch',
   'Toca una casa: medidas oficiales del catastro (lados, superficie, parcela) y alturas del LiDAR, sin medir ni volar': 'Tippe auf ein Haus: offizielle Masse aus der amtlichen Vermessung (Seiten, Fläche, Parzelle) und Höhen aus dem LiDAR – ohne Messen und ohne Flug',

@@ -189,6 +189,11 @@ export default function App() {
     setShowHome(false)
     const tools = { autobuild: 'autobuild', intel: 'intel', plan: 'plan', orbit: 'orbit', distance: 'distance', roof: 'roof', volume: 'volume' }
     if (tools[id]) return activateTool(tools[id])
+    if (id === 'control') {
+      if (autoB) return planAutoBuilding()
+      activateTool('plan')
+      return setStatus(t('Aún no hay ninguna casa medida: mídela primero (paso 1) o dibuja tú la zona a volar.'))
+    }
     if (id === 'weather') { goWorkspace('site'); checkWeather() }
     else if (id === 'years') { goWorkspace('site'); loadOrthoYears() }
     else if (id === 'surface') { goWorkspace('measure'); loadOfficialTerrain('dsm', 'surface') }
@@ -199,6 +204,18 @@ export default function App() {
     else if (id === 'inspection') { goWorkspace('deliver'); setInspectionEditing('new') }
     else if (id === 'deliver') goWorkspace('deliver')
     else if (id === 'stl') { goWorkspace('deliver'); setStatus(t('🖨️ Carga un modelo (⚙️ Procesar) y pulsa «Descargar maqueta STL».')) }
+  }
+
+  // Paso 1 de la pantalla de inicio: de la dirección a las medidas, sin más clics.
+  async function measureAddress(text) {
+    setShowHome(false)
+    goWorkspace('measure')
+    setStatus(t('Buscando la dirección…'))
+    let hit = null
+    try { hit = (await searchSwissLocations(text))[0] } catch { /* se avisa abajo */ }
+    if (!hit) return setStatus(t('⚠️ No encuentro esa dirección en Suiza. Escríbela con calle, número y localidad.'))
+    mapRef.current?.flyTo(hit.lat, hit.lng, 20)
+    await handleAutoBuilding([hit.lng, hit.lat])
   }
 
   const wsTools = TOOLS.filter((tl) => WORKSPACES.find((w) => w.id === tab)?.tools.includes(tl.id))
@@ -2360,6 +2377,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
           <Launcher
             projectName={current.name}
             onPick={pickTask}
+            onMeasureAddress={measureAddress}
+            houseReady={!!autoB}
             onClose={() => { setShowHome(false); localStorage.setItem('workpulse.home.hide', '1') }}
             onManual={() => { setShowHome(false); setShowManual(true) }}
             onTour={() => { setShowHome(false); setSidebarOpen(true); setShowTour(true) }}
