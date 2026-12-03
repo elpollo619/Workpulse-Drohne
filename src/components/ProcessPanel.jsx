@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { checkHealth, createTask, getTask, downloadAsset, saveAsset, openQualityReport, TASK_STATUS, STATUS_COMPLETED, STATUS_FAILED } from '../lib/api.js'
+import { t } from '../lib/i18n.js'
+import { getServerConfig, setServerConfig, checkHealth, createTask, getTask, downloadAsset, saveAsset, openQualityReport, TASK_STATUS, STATUS_COMPLETED, STATUS_FAILED } from '../lib/api.js'
 
 /**
  * Panel de procesamiento fotogramétrico: sube las fotos del vuelo al servidor
@@ -13,11 +14,32 @@ export default function ProcessPanel({ projectName, onLoadOrtho, onLoadDSM, onSt
   const [task, setTask] = useState(null) // { uuid, statusCode, progress, error }
   const [busy, setBusy] = useState(false)
   const pollRef = useRef(null)
+  const [server, setServer] = useState(() => getServerConfig())
 
   useEffect(() => {
     checkHealth().then(setEngineOk)
     return () => clearInterval(pollRef.current)
   }, [])
+
+  function connect() {
+    setServerConfig(server)
+    setServer(getServerConfig())
+    setEngineOk(null)
+    checkHealth().then(setEngineOk)
+  }
+  const serverBox = (
+    <details className="server-box" open={engineOk === false}>
+      <summary>{engineOk ? '🟢' : engineOk === false ? '🔴' : '⏳'} {t('Servidor de procesamiento')}</summary>
+      <input type="text" value={server.url} placeholder="http://localhost:4000" data-testid="server-url"
+        onChange={(e) => setServer((v) => ({ ...v, url: e.target.value }))} />
+      <input type="text" value={server.token} placeholder={t('Token (opcional)')}
+        onChange={(e) => setServer((v) => ({ ...v, token: e.target.value }))} />
+      <button onClick={connect} data-testid="server-connect">{t('Conectar')}</button>
+      <p className="hint">
+        {t('Tu propio ordenador con OpenDroneMap (carpeta server/ del proyecto). Las fotos solo viajan a ese servidor, nunca a terceros.')}
+      </p>
+    </details>
+  )
 
   function startPolling(uuid) {
     clearInterval(pollRef.current)
@@ -70,10 +92,9 @@ export default function ProcessPanel({ projectName, onLoadOrtho, onLoadDSM, onSt
     return (
       <div className="process-panel">
         <p className="muted small-text">
-          ⚙️ Motor de procesamiento no disponible. Arranca NodeODM y la API
-          (<code>server/</code>: <code>docker compose up -d && npm start</code>) y
-          recarga. Mientras tanto puedes cargar GeoTIFF procesados a mano.
+          ⚙️ {t('Motor de procesamiento no disponible en esa dirección. Arráncalo en tu ordenador (carpeta server/: docker compose up -d && npm start) y pulsa Conectar. Mientras tanto puedes cargar GeoTIFF procesados a mano.')}
         </p>
+        {serverBox}
       </div>
     )
   }
@@ -83,6 +104,7 @@ export default function ProcessPanel({ projectName, onLoadOrtho, onLoadDSM, onSt
 
   return (
     <div className="process-panel">
+      {serverBox}
       <label className="filebtn">
         📷 Seleccionar fotos del vuelo ({files.length})
         <input

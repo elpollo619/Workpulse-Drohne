@@ -45,7 +45,7 @@ KMZ que se pueden reemplazar (método verificado por la comunidad):
   drones de consumo). Tras una actualización de DJI Fly podría requerir
   ajustes.
 - **Primer vuelo, vigílalo siempre**: comprueba en pantalla que la ruta es la
-  esperada y ten el pulgar listo para pausar (el stick cancela la misión).
+  esperada y ten el pulgar sobre el **botón de pausa** del mando. ⚠️ Corrección (dic. 2026): mover los sticks NO cancela la misión — según el manual de DJI solo cambia la velocidad; la misión se detiene con el botón de pausa/RTH. Ver `DJI_FLIGHT_WORKFLOWS.md`.
 - **Batería**: la app avisa si el plan supera ~25 min. Divide zonas grandes.
 - **Suiza**: máx. 120 m AGL (el deslizador ya lo limita), registro OFAC/BAZL,
   y revisa restricciones locales en map.geo.admin.ch antes de volar.

@@ -342,6 +342,68 @@ export const CHAPTERS = [
     action: null,
   },
   {
+    id: 'espacios', icon: '🧭', title: 'Espacios de trabajo y Ctrl+K',
+    what: 'La app se organiza en cinco espacios de trabajo, uno por fase del encargo, y cada uno enseña solo lo que hace falta: 📍 Sitio, 🛫 Vuelo, ⚙️ Procesar, 📐 Medir y 📄 Entregar.',
+    steps: [
+      '📍 Sitio: datos oficiales del emplazamiento (Radiografía, techo solar, Suiza 3D, ¿puedo volar?).',
+      '🛫 Vuelo: plan de vuelo, órbita de fachadas, Centro DJI Mini 4 Pro (perfiles, checklist), control de calidad de las fotos y libro de vuelos.',
+      '⚙️ Procesar: fotos → ortofoto y modelos en tu propio servidor, carga de GeoTIFF y terreno oficial.',
+      '📐 Medir: distancias, superficies, volúmenes, puntos, cubiertas, curvas de nivel, pendientes y sombras.',
+      '📄 Entregar: planos de fachada, inspecciones, exportaciones CAD, informes y maqueta para impresión 3D.',
+      'Pulsa Ctrl+K (o el botón ⌨️) y escribe lo que buscas: la paleta abre cualquier función sin recordar dónde está.',
+    ],
+    tip: 'El botón ☀️/🌙 cambia entre tema claro (mejor a pleno sol en obra) y oscuro.',
+    action: null,
+  },
+  {
+    id: 'cubierta', icon: '🏠', title: 'Medición de cubiertas (Dachaufmass)',
+    what: 'Cuantifica una cubierta para preparar una oferta: superficie REAL inclinada de cada faldón, pendiente, orientación y longitudes de cumbrera (First), alero (Traufe), borde lateral (Ortgang), limatesa (Grat), limahoya (Kehle) y borde de cubierta plana (Dachrand), con lista de cantidades y precios.',
+    steps: [
+      'En 📐 Medir elige 🏠 Faldón de cubierta y dibuja el contorno de CADA plano del tejado (termina con ✔️ o Enter; puedes dibujar varios seguidos).',
+      'Con un DSM de tu vuelo cargado, la app ajusta un plano a las cotas del faldón y mide sola la pendiente y la superficie real. Sin DSM te pregunta la pendiente y hacia dónde cae el agua.',
+      'Las aristas compartidas entre dos faldones se reconocen solas (cumbrera, limatesa o limahoya) y se cuentan una sola vez.',
+      'Ajusta la merma, cuenta a mano desagües y penetraciones, y escribe tus precios unitarios: el total preliminar se actualiza al instante.',
+      '🖨️ Informe de cubierta genera el PDF con la tabla de faldones, longitudes y lista de cantidades.',
+    ],
+    tip: 'El símbolo ⚠️ junto a un faldón significa que la zona dibujada no es un plano (residuo del ajuste alto): divídela en faldones más pequeños. El terreno oficial swissALTI3D no contiene edificios, así que no sirve para medir tejados.',
+    action: { tool: 'roof' },
+  },
+  {
+    id: 'analisis', icon: '〰️', title: 'Curvas de nivel y pendientes',
+    what: 'Dos análisis del DSM cargado (vuelo propio o terreno oficial): curvas de nivel con equidistancia automática y un mapa de pendientes en colores (verde llano → rojo escarpado).',
+    steps: [
+      'Carga un DSM en ⚙️ Procesar (o el 🏔️ terreno oficial de la vista actual).',
+      'En 📐 Medir pulsa 〰️ Curvas de nivel: se dibujan sobre el mapa, con las curvas maestras rotuladas.',
+      'Pulsa 📐 Mapa de pendientes para ver la pendiente media, la máxima y qué parte es prácticamente llana.',
+      'Con las curvas activas, el 🏗️ DXF 3D las incluye en la capa CURVAS, cada una a su cota, para tu CAD.',
+    ],
+    tip: 'En cubiertas planas el mapa de pendientes delata zonas sin caída (posible encharcamiento) si el DSM tiene resolución suficiente.',
+    action: { tab: 'measure' },
+  },
+  {
+    id: 'maqueta', icon: '🖨️', title: 'Maqueta para impresión 3D',
+    what: 'Convierte el DSM cargado en un sólido cerrado con base, a escala arquitectónica, como archivo STL en milímetros listo para Bambu Studio u OrcaSlicer.',
+    steps: [
+      'Carga el DSM de la zona (tu vuelo, o el terreno oficial de la vista actual).',
+      'En 📄 Entregar elige la escala (o déjala en automática para una cama de 250 mm) y, si el relieve es suave, una exageración vertical.',
+      'Pulsa 🖨️ Descargar maqueta STL: la barra de estado te dice el tamaño final en mm, los triángulos y el volumen.',
+    ],
+    tip: 'Si el modelo no cabe en la cama, elige una escala mayor o acerca el mapa antes de cargar el terreno. Un DSM de vuelo incluye edificios y árboles; el terreno oficial, solo el suelo.',
+    action: { tab: 'deliver' },
+  },
+  {
+    id: 'centro', icon: '🚁', title: 'Centro DJI Mini 4 Pro',
+    what: 'El cuaderno de tu drone: datos del equipo, baterías y ciclos, mantenimiento, la checklist previa al vuelo y los perfiles de captura que traducen cada tipo de trabajo en altura, solapes, velocidad e intervalo de disparo.',
+    steps: [
+      'Ábrelo desde 🛫 Vuelo (o Ctrl+K → «Centro»).',
+      'Elige un perfil de captura (terreno, cubierta plana, tejado inclinado, fachada…) y mueve la superficie: verás GSD, separación entre líneas, velocidad máxima, intervalo, fotos y baterías.',
+      'Antes de despegar, repasa la checklist y guárdala: queda registrada con fecha y proyecto.',
+      'Anota cada batería y suma un ciclo tras cada carga; registra cambios de hélices, firmware e incidencias.',
+    ],
+    tip: 'El «modo manual asistido» te da los números para volar líneas a mano con el disparo temporizado de DJI Fly cuando no quieras o no puedas usar una misión automática. Son valores de partida, aún sin validar con vuelos reales.',
+    action: { center: true },
+  },
+  {
     id: 'distancia', icon: '📏', title: 'Medir distancias',
     what: 'Mide la longitud real de cualquier recorrido: una valla, un camino, el frente de una parcela. Dentro de Suiza añade automáticamente el desnivel oficial (cuánto se sube y se baja) con su gráfico de perfil.',
     steps: [

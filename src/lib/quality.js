@@ -4,9 +4,11 @@
 // que faltaba solape o había fotos movidas; esto lo detecta en segundos.
 
 import { MINI4PRO } from './mission.js'
+import { mPerDegLat, mPerDegLon } from './geo.js'
 
-const METERS_PER_DEG_LAT = 110540
-const metersPerDegLon = (lat) => 111320 * Math.cos((lat * Math.PI) / 180)
+// Latitud media de Suiza: exacto aquí (±0.03 %), < 0.6 % en el resto del mundo.
+const METERS_PER_DEG_LAT = mPerDegLat(46.8)
+const metersPerDegLon = mPerDegLon
 
 /**
  * Varianza del laplaciano sobre una imagen en gris (medida clásica de
@@ -30,6 +32,49 @@ export function laplacianVariance(gray, w, h) {
   if (!n) return 0
   const mean = sum / n
   return sum2 / n - mean * mean
+}
+
+/**
+ * Exposición de una imagen en gris: fracción de píxeles quemados (≥ 250) y
+ * empastados (≤ 5). Pura y testeable.
+ * @returns {{overFrac:number, underFrac:number, mean:number, level:'ok'|'over'|'under'}}
+ */
+export function exposureStats(gray) {
+  let over = 0
+  let under = 0
+  let sum = 0
+  for (let i = 0; i < gray.length; i++) {
+    const v = gray[i]
+    if (v >= 250) over++
+    else if (v <= 5) under++
+    sum += v
+  }
+  const n = gray.length || 1
+  const overFrac = over / n
+  const underFrac = under / n
+  const mean = sum / n
+  // Umbrales prudentes: >8 % quemado destruye textura en cubiertas claras;
+  // media < 45 o >25 % en negro deja sin puntos de enlace las zonas en sombra.
+  const level = overFrac > 0.08 ? 'over' : underFrac > 0.25 || mean < 45 ? 'under' : 'ok'
+  return { overFrac, underFrac, mean, level }
+}
+
+/** Nitidez + exposición de un ImageBitmap en una sola pasada. */
+export function analyzeBitmap(bitmap, maxW = 512) {
+  const scale = Math.min(1, maxW / bitmap.width)
+  const w = Math.max(16, Math.round(bitmap.width * scale))
+  const h = Math.max(16, Math.round(bitmap.height * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  g.drawImage(bitmap, 0, 0, w, h)
+  const { data } = g.getImageData(0, 0, w, h)
+  const gray = new Float32Array(w * h)
+  for (let i = 0; i < w * h; i++) {
+    gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]
+  }
+  return { score: laplacianVariance(gray, w, h), exposure: exposureStats(gray) }
 }
 
 /** Nitidez de un ImageBitmap (reescalado a ~512 px para que sea rápido). */

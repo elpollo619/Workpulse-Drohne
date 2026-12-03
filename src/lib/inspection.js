@@ -6,6 +6,7 @@
 import { fetchSwissimageBackground, lngLatToPixel } from './siteplan.js'
 import { wgs84ToLV95, isInSwitzerland } from './swiss.js'
 import { t, getLang } from './i18n.js'
+import { esc, safeImgSrc } from './html.js'
 
 export const SEVERITIES = {
   high: { label: 'Grave', labelDe: 'Schwer', color: '#dc2626' },
@@ -13,7 +14,6 @@ export const SEVERITIES = {
   low: { label: 'Leve', labelDe: 'Gering', color: '#22c55e' },
 }
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 
 /**
  * Compone un mapa (ortofoto SWISSIMAGE) con los defectos como pines numerados.
@@ -101,7 +101,7 @@ export async function openInspectionReport({ inspection, projectName, win, onPro
       <b>${esc(d.category || t('Defecto'))}</b>
       <span class="sev" style="color:${SEVERITIES[d.severity]?.color}">${esc(sevLabel(d.severity))}</span>
     </div>
-    ${d.image ? `<img src="${d.image}" alt="defecto ${d.n}"/>` : ''}
+    ${safeImgSrc(d.image) ? `<img src="${safeImgSrc(d.image)}" alt="defecto ${d.n}"/>` : ''}
     <div class="card-meta">
       ${d.photoName ? `<span>📷 ${esc(d.photoName)}</span>` : ''}
       ${d.lat != null ? `<span>📍 LV95 ${esc(lv95(d))}</span>` : ''}
@@ -141,7 +141,7 @@ export async function openInspectionReport({ inspection, projectName, win, onPro
   <div class="kpi"><b style="color:${SEVERITIES.med.color}">${counts.med}</b><span>${esc(sevLabel('med'))}</span></div>
   <div class="kpi"><b style="color:${SEVERITIES.low.color}">${counts.low}</b><span>${esc(sevLabel('low'))}</span></div>
 </div>
-${mapUrl ? `<h2>${esc(t('Mapa de defectos'))}</h2><img class="mapimg" src="${mapUrl}" alt="mapa"/>` : ''}
+${mapUrl ? `<h2>${esc(t('Mapa de defectos'))}</h2><img class="mapimg" src="${safeImgSrc(mapUrl)}" alt="mapa"/>` : ''}
 <h2>${esc(t('Resumen'))}</h2>
 <table><thead><tr><th>#</th><th>${esc(t('Categoría'))}</th><th>${esc(t('Gravedad'))}</th><th>LV95</th><th>${esc(t('Observación'))}</th></tr></thead><tbody>${rows}</tbody></table>
 <h2>${esc(t('Detalle'))}</h2>

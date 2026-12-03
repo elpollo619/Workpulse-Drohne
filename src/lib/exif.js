@@ -45,13 +45,15 @@ function readAscii(view, tiffStart, entry, littleEndian) {
 /**
  * Extrae GPS y metadatos DJI de un JPEG.
  * @param {ArrayBuffer} buffer
- * @returns {{lat:number,lng:number,altMSL:number|null,altAGL:number|null,yaw:number|null}|null}
+ * @returns {{lat:number,lng:number,altMSL:number|null,altAGL:number|null,yaw:number|null,
+ *   gimbalPitch:number|null,gimbalYaw:number|null,absAltXMP:number|null,model:string|null}|null}
  */
 export function parsePhotoMeta(buffer) {
   const view = new DataView(buffer)
   if (view.getUint16(0) !== 0xffd8) return null // no es JPEG
 
   let gps = null
+  let model = null
 
   // Recorre los segmentos buscando APP1/EXIF.
   let off = 2
@@ -64,6 +66,10 @@ export function parsePhotoMeta(buffer) {
       const littleEndian = view.getUint16(tiffStart) === 0x4949
       const ifd0Off = view.getUint32(tiffStart + 4, littleEndian)
       const ifd0 = readIFD(view, tiffStart, ifd0Off, littleEndian)
+      // Modelo de cámara (tag 0x0110), p.ej. "FC8482" en el Mini 4 Pro.
+      if (ifd0[0x0110]) {
+        try { model = readAscii(view, tiffStart, ifd0[0x0110], littleEndian).replace(/\0+$/, '').trim() || null } catch { /* sin modelo */ }
+      }
       const gpsEntry = ifd0[0x8825]
       if (gpsEntry) {
         const gpsOff = view.getUint32(gpsEntry.valueOffset, littleEndian)
@@ -95,6 +101,9 @@ export function parsePhotoMeta(buffer) {
   const head = new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 131072)))
   const rel = head.match(/drone-dji:RelativeAltitude="?\+?(-?[\d.]+)/)
   const yaw = head.match(/drone-dji:FlightYawDegree="?\+?(-?[\d.]+)/)
+  const gPitch = head.match(/drone-dji:GimbalPitchDegree="?\+?(-?[\d.]+)/)
+  const gYaw = head.match(/drone-dji:GimbalYawDegree="?\+?(-?[\d.]+)/)
+  const absAlt = head.match(/drone-dji:AbsoluteAltitude="?\+?(-?[\d.]+)/)
 
   return {
     lat: gps.lat,
@@ -102,5 +111,9 @@ export function parsePhotoMeta(buffer) {
     altMSL: gps.altMSL,
     altAGL: rel ? parseFloat(rel[1]) : null,
     yaw: yaw ? parseFloat(yaw[1]) : null,
+    gimbalPitch: gPitch ? parseFloat(gPitch[1]) : null, // −90 = nadir
+    gimbalYaw: gYaw ? parseFloat(gYaw[1]) : null,
+    absAltXMP: absAlt ? parseFloat(absAlt[1]) : null,
+    model,
   }
 }

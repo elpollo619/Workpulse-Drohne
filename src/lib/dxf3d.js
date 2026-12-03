@@ -68,6 +68,7 @@ const LAYERS = [
   ['PUNTOS', 1],
   ['GCP', 5],
   ['ETIQUETAS', 2],
+  ['CURVAS', 30],
   ['ORIGEN', 6],
 ]
 
@@ -79,11 +80,12 @@ const LAYERS = [
  * @param {Array<{coords:Array<[lng,lat]>, label:string, closed:boolean}>} [opts.measurements]
  * @param {Array<{lng:number, lat:number, elev:number|null, label:string}>} [opts.points]
  * @param {Array<{lng:number, lat:number, elev:number, name:string}>} [opts.gcps]
+ * @param {Array<{level:number, lines:Array<Array<[lng,lat]>>}>} [opts.contours]  curvas de nivel (capa CURVAS)
  * @param {boolean} [opts.reduceOrigin=true]  restar origen local redondo
  * @param {number} [opts.maxDim=150]          lado máx. de la malla del terreno
  * @returns {{ dxf: string, faces: number, origin: {e:number, n:number} }}
  */
-export function buildDXF3D({ dsm, measurements = [], points = [], gcps = [], reduceOrigin = true, maxDim = 150 }) {
+export function buildDXF3D({ dsm, measurements = [], points = [], gcps = [], contours = [], reduceOrigin = true, maxDim = 150 }) {
   const mesh = dsm ? meshFromDSM(dsm, maxDim) : null
   const zAt = (lng, lat) => (dsm ? sampleRasterAt(dsm, lng, lat) : null)
 
@@ -112,6 +114,11 @@ export function buildDXF3D({ dsm, measurements = [], points = [], gcps = [], red
   mesh?.verts.forEach((row) => row.forEach((v) => v && track(v.e, v.n)))
   mLines.forEach((m) => m.pts.forEach((p) => track(p.e, p.n)))
   pPts.forEach((p) => track(p.e, p.n))
+  // Curvas de nivel en LV95 (cada una a su cota).
+  const cLines = (contours ?? []).flatMap((c) => c.lines.map((line) => ({
+    z: c.level, pts: line.map(([lng, lat]) => wgs84ToLV95(lng, lat)),
+  })))
+  cLines.forEach((c) => c.pts.forEach((p) => track(p.e, p.n)))
   if (!isFinite(minE)) {
     minE = 2600000
     minN = 1200000
@@ -173,6 +180,14 @@ export function buildDXF3D({ dsm, measurements = [], points = [], gcps = [], red
     push('0', 'TEXT', '8', 'ETIQUETAS',
       '10', fmt(p.e - origin.e + 0.5), '20', fmt(p.n - origin.n + 0.5), '30', fmt(p.z),
       '40', '0.4', '1', `${p.label} (${p.z.toFixed(2)} m)`)
+  }
+
+  for (const c of cLines) {
+    for (let i = 1; i < c.pts.length; i++) {
+      push('0', 'LINE', '8', 'CURVAS',
+        '10', fmt(c.pts[i - 1].e - origin.e), '20', fmt(c.pts[i - 1].n - origin.n), '30', fmt(c.z),
+        '11', fmt(c.pts[i].e - origin.e), '21', fmt(c.pts[i].n - origin.n), '31', fmt(c.z))
+    }
   }
 
   // Nota de origen, en el propio dibujo.

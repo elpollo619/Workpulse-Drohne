@@ -9,13 +9,18 @@ import GcpEditor from './components/GcpEditor.jsx'
 import FacadeEditor from './components/FacadeEditor.jsx'
 import InspectionEditor from './components/InspectionEditor.jsx'
 import ProfileChart from './components/ProfileChart.jsx'
-import { loadProjects, saveProjects, newProject } from './lib/storage.js'
+import RoofPanel from './components/RoofPanel.jsx'
+import DroneCenter from './components/DroneCenter.jsx'
+import CommandPalette from './components/CommandPalette.jsx'
+import { buildContours, fitPlane, planeFromPitch } from './lib/surface.js'
+import { buildTerrainSTL, downloadSTL, PRINT_SCALES } from './lib/stl.js'
+import { loadProjects, saveProjects, newProject, sanitizeProject } from './lib/storage.js'
 import { exportGeoJSON, exportPointsCSV, exportGCP, exportGPX, exportKML } from './lib/export.js'
 import { openPrintableReport } from './lib/report.js'
 import { fmtDistance, fmtArea, fmtVolume, lineLengthMeters, polygonMetrics } from './lib/measure.js'
 import { computeVolume, computeVolumeDiff, computeCutFill } from './lib/raster.js'
 import { planGrid, planOrbit, applyTerrainFollow, downloadMissionKMZ } from './lib/mission.js'
-import { blurScoreFromBitmap, analyzeTrack, flagBlurry } from './lib/quality.js'
+import { analyzeBitmap, analyzeTrack, flagBlurry } from './lib/quality.js'
 import { parseFlightLog, fmtDuration, exportLogbookCSV } from './lib/logbook.js'
 import { t, useLang, setLang, getLang } from './lib/i18n.js'
 import { downloadDXF3D, downloadXYZ } from './lib/dxf3d.js'
@@ -29,6 +34,7 @@ import {
 import { openSitePlanPDF } from './lib/siteplan.js'
 import { fetchOerebExtract } from './lib/oereb.js'
 import { parsePhotoMeta } from './lib/exif.js'
+import { esc as escHTML } from './lib/html.js'
 import { MINI4PRO } from './lib/mission.js'
 
 const TOOLS = [
@@ -37,11 +43,22 @@ const TOOLS = [
   { id: 'area', label: '⬛ Área', hint: 'Traza un polígono cerrado' },
   { id: 'volume', label: '⛰️ Volumen', hint: 'Requiere DSM cargado; traza el contorno del acopio' },
   { id: 'point', label: '📍 Punto GPS', hint: 'Clic para registrar coordenadas' },
+  { id: 'roof', label: '🏠 Faldón de cubierta', hint: 'Dibuja el contorno de un faldón: pendiente, orientación y superficie real (Dachaufmass)' },
   { id: 'plan', label: '🛫 Plan de vuelo', hint: 'Dibuja la zona a mapear; se genera la rejilla y la misión KMZ' },
   { id: 'orbit', label: '🏠 Órbita fachadas', hint: 'Toca el centro del edificio: 3 órbitas a distintas alturas para fachadas, ventanas y techo' },
   { id: 'solar', label: '☀️ Techo solar', hint: 'Toca un techo: informe solar oficial (sonnendach.ch) al instante' },
   { id: 'intel', label: '🧠 Radiografía', hint: 'Toca cualquier punto: dossier oficial completo del sitio en un segundo' },
 ]
+
+// Espacios de trabajo: cada uno muestra solo lo que hace falta para esa fase.
+const WORKSPACES = [
+  { id: 'site', icon: '📍', label: 'Sitio', hint: 'Analizar el emplazamiento con datos oficiales', tools: ['pan', 'intel', 'solar'] },
+  { id: 'fly', icon: '🛫', label: 'Vuelo', hint: 'Planificar, comprobar y registrar vuelos', tools: ['pan', 'plan', 'orbit'] },
+  { id: 'process', icon: '⚙️', label: 'Procesar', hint: 'Fotos → ortofoto y modelos; cargar datos', tools: ['pan'] },
+  { id: 'measure', icon: '📐', label: 'Medir', hint: 'Distancias, superficies, volúmenes, cubiertas y análisis del terreno', tools: ['pan', 'distance', 'area', 'volume', 'point', 'roof'] },
+  { id: 'deliver', icon: '📄', label: 'Entregar', hint: 'Planos, informes, exportaciones y maquetas', tools: ['pan'] },
+]
+const wsOfTool = (toolId) => WORKSPACES.find((w) => w.id !== 'process' && w.id !== 'deliver' && w.tools.includes(toolId) && toolId !== 'pan')?.id ?? 'measure'
 
 const BASE_MODES = [
   { id: 'min', label: 'Cota mínima' },
@@ -59,7 +76,13 @@ export default function App() {
   const [tool, setTool] = useState('pan')
   const [baseMode, setBaseMode] = useState('min')
   const [status, setStatus] = useState(null)
-  const [tab, setTab] = useState('measure') // 'measure' | 'process'
+  const [tab, setTab] = useState('measure') // espacio de trabajo activo (WORKSPACES)
+  const [showCenter, setShowCenter] = useState(false) // Centro DJI Mini 4 Pro
+  const [showPalette, setShowPalette] = useState(false) // paleta de comandos (Ctrl+K)
+  const [contours, setContours] = useState(null) // curvas de nivel calculadas
+  const [slopeOn, setSlopeOn] = useState(false)
+  const [stlOpts, setStlOpts] = useState({ scale: 0, zExag: 1 })
+  const [theme, setTheme] = useState(() => localStorage.getItem('workpulse.theme') || 'dark')
   const [show3D, setShow3D] = useState(false)
   const [shadowHour, setShadowHour] = useState(null) // hora del análisis de sombras
   const [swiss3D, setSwiss3D] = useState(null) // centro [lng,lat] del visor Suiza 3D
@@ -84,26 +107,143 @@ export default function App() {
     }
   }, [])
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('workpulse.theme', theme)
+  }, [theme])
+
+  // Ctrl/⌘+K abre la paleta de comandos desde cualquier sitio.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setShowPalette((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const wsTools = TOOLS.filter((tl) => WORKSPACES.find((w) => w.id === tab)?.tools.includes(tl.id))
+
+  function goWorkspace(id) {
+    setTab(id)
+    setSidebarOpen(true)
+    // Una herramienta que no pertenece al nuevo espacio se suelta.
+    if (!WORKSPACES.find((w) => w.id === id)?.tools.includes(tool)) setTool('pan')
+  }
+
+  function activateTool(id) {
+    setTab(wsOfTool(id))
+    setSidebarOpen(true)
+    setTool(id)
+    setStatus(`▶️ ${t('Herramienta activada.')} ${t(TOOLS.find((x) => x.id === id)?.hint ?? '')}`)
+  }
+
+  // 〰️ Curvas de nivel del DSM cargado (se incluyen después en el DXF 3D).
+  function toggleContours() {
+    if (contours) {
+      setContours(null)
+      mapRef.current?.showContours(null)
+      return
+    }
+    const dsm = mapRef.current?.getDSM()
+    if (!dsm) return setStatus(t('⚠️ Carga primero un DSM (vuelo procesado o terreno oficial) para este análisis.'))
+    const res = buildContours(dsm)
+    if (!res) return setStatus(t('⚠️ El DSM es plano o su proyección no está soportada.'))
+    setContours(res)
+    mapRef.current?.showContours(res)
+    setStatus(`〰️ ${res.contours.length} ${t('curvas')} · ${t('Equidistancia')} ${res.interval} m`)
+  }
+
+  function toggleSlope() {
+    if (slopeOn) {
+      setSlopeOn(false)
+      mapRef.current?.showSlope(null)
+      return
+    }
+    const dsm = mapRef.current?.getDSM()
+    if (!dsm) return setStatus(t('⚠️ Carga primero un DSM (vuelo procesado o terreno oficial) para este análisis.'))
+    const res = mapRef.current?.showSlope(dsm)
+    if (!res) return setStatus(t('⚠️ El DSM es plano o su proyección no está soportada.'))
+    setSlopeOn(true)
+    setStatus(`📐 ${t('Pendiente media')} ${res.meanSlopeDeg.toFixed(1)}° · ${t('máx')} ${res.maxSlopeDeg.toFixed(0)}° · ${(res.flatFrac * 100).toFixed(0)} % ${t('llano (< 3°)')} — ${t('verde llano, rojo escarpado')}`)
+  }
+
+  // 🖨️ Maqueta STL del DSM cargado.
+  function printModel() {
+    const dsm = mapRef.current?.getDSM()
+    if (!dsm) return setStatus(t('⚠️ Carga primero un DSM (vuelo procesado o terreno oficial) para este análisis.'))
+    const res = buildTerrainSTL(dsm, { scale: stlOpts.scale || undefined, zExag: stlOpts.zExag })
+    if (!res) return setStatus(t('⚠️ El DSM es plano o su proyección no está soportada.'))
+    downloadSTL(current.name, res)
+    const s = res.sizeMM
+    setStatus(
+      `🖨️ STL 1:${res.scale} · ${s.x.toFixed(0)}×${s.y.toFixed(0)}×${s.z.toFixed(0)} mm · ${res.triangles.toLocaleString('de-CH')} ${t('triángulos')} · ~${res.volumeCM3.toFixed(0)} cm³` +
+      (Math.max(s.x, s.y) > 256 ? ` · ⚠️ ${t('no cabe en una cama de 256 mm: elige una escala mayor o divide la zona')}` : '') +
+      (res.filledNoData ? ` · ${res.filledNoData} ${t('celdas sin dato rellenadas')}` : '')
+    )
+  }
+
+  // 🏠 Nuevo faldón de cubierta: plano ajustado al DSM o pendiente a mano.
+  function handleRoof(ring) {
+    const dsm = mapRef.current?.getDSM()
+    // swissALTI3D es TERRENO (sin edificios): no sirve para medir tejados.
+    const usable = dsm && (!dsm.official || dsm.surface)
+    let fit = usable ? fitPlane(dsm, ring) : null
+    let note = null
+    if (!fit) {
+      const pitchStr = prompt(
+        (dsm && !usable ? t('El terreno oficial no contiene edificios.') + ' ' : '') +
+        t('Pendiente del faldón en grados (0 = cubierta plana):'), '0')
+      if (pitchStr === null) return
+      const pitch = Math.min(80, Math.max(0, parseFloat(pitchStr.replace(',', '.')) || 0))
+      let aspect = 180
+      if (pitch >= 5) {
+        const a = prompt(t('¿Hacia dónde cae el agua? (° desde el norte: 0 N, 90 E, 180 S, 270 O)'), '180')
+        if (a === null) return
+        aspect = ((parseFloat(a) || 0) % 360 + 360) % 360
+      }
+      fit = planeFromPitch(ring, pitch, aspect)
+    } else if (fit.rmsM > 0.15) {
+      note = `⚠️ ${t('La zona no es un plano')} (${t('Residuo del ajuste')} ${(fit.rmsM * 100).toFixed(0)} cm): ${t('divídela en faldones')}.`
+    }
+    const facet = {
+      id: crypto.randomUUID(), ring, source: fit.source, slopeDeg: fit.slopeDeg, slopePct: fit.slopePct,
+      aspectDeg: fit.aspectDeg, planAreaM2: fit.planAreaM2, trueAreaM2: fit.trueAreaM2, rmsM: fit.rmsM,
+      a: fit.a, b: fit.b, vertices: fit.vertices.map((v) => ({ lng: v.lng, lat: v.lat, x: +v.x.toFixed(3), y: +v.y.toFixed(3), z: +v.z.toFixed(3) })),
+    }
+    updateCurrent((p) => {
+      const roof = p.roof ?? { facets: [], wastePct: 10, prices: {}, counts: {} }
+      p.roof = { ...roof, facets: [...roof.facets, facet] }
+      return p
+    })
+    setStatus(note ?? `🏠 ${t('Faldón')}: ${fit.slopeDeg.toFixed(1)}° · ${fit.trueAreaM2.toFixed(1)} m² ${t('reales')} (${fit.planAreaM2.toFixed(1)} m² ${t('en planta')})`)
+  }
+
   // "Probar ahora" del manual: cierra y deja la herramienta real activada.
   function onManualAction(action) {
     setShowManual(false)
     if (action.tool) {
-      setTab('measure')
+      setTab(wsOfTool(action.tool))
       setTool(action.tool)
       setStatus(`▶️ Herramienta activada. ${TOOLS.find((t) => t.id === action.tool)?.hint ?? ''}`)
     } else if (action.tab) {
       setTab(action.tab)
       setSidebarOpen(true)
     } else if (action.weather) {
-      setTab('measure')
+      setTab('site')
       checkWeather()
+    } else if (action.center) {
+      setTab('fly')
+      setShowCenter(true)
     } else if (action.gcp) {
       setShowGcpEditor(true)
     } else if (action.facade) {
-      setTab('measure')
+      setTab('deliver')
       setFacadeEditing('new')
     } else if (action.inspection) {
-      setTab('measure')
+      setTab('deliver')
       setInspectionEditing('new')
     } else if (action.href) {
       window.open(action.href, '_blank')
@@ -229,7 +369,7 @@ export default function App() {
     if (window.innerWidth < 768) setSidebarOpen(false)
   }
 
-  const isDrawingTool = ['distance', 'area', 'volume', 'plan'].includes(tool)
+  const isDrawingTool = ['distance', 'area', 'volume', 'plan', 'roof'].includes(tool)
 
   // Atajos de teclado durante el dibujo: Esc reinicia, Retroceso deshace punto,
   // Enter termina.
@@ -256,7 +396,10 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => { saveProjects(projects) }, [projects])
+  useEffect(() => {
+    const res = saveProjects(projects)
+    if (!res.ok) setStatus(t('⚠️ No se pudo guardar: el almacenamiento del navegador está lleno. Exporta una 💾 Copia del proyecto y borra inspecciones o proyectos antiguos.'))
+  }, [projects])
 
   const current = useMemo(
     () => projects.find((p) => p.id === currentId) ?? projects[0],
@@ -312,6 +455,8 @@ export default function App() {
       await handleVolume(coords)
     } else if (drawTool === 'point') {
       await handlePoint(coords)
+    } else if (drawTool === 'roof') {
+      handleRoof(coords)
     } else if (drawTool === 'plan') {
       updatePlan(coords, plan?.params)
     } else if (drawTool === 'orbit') {
@@ -342,7 +487,7 @@ export default function App() {
 
   function printIntel() {
     if (!intel) return
-    const esc = (s) => String(s ?? '—')
+    const esc = (s) => escHTML(s ?? '—')
     const w = intel.weather
     const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Radiografía del terreno</title>
 <style>body{font-family:system-ui,sans-serif;color:#111;margin:32px;max-width:640px}h1{font-size:20px;margin:0 0 4px}
@@ -428,7 +573,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       // Nitidez: laplaciano sobre miniatura de 512 px.
       try {
         const bm = await createImageBitmap(f, { resizeWidth: 512 })
-        scores.push({ name: f.name, score: blurScoreFromBitmap(bm) })
+        const an = analyzeBitmap(bm)
+        scores.push({ name: f.name, score: an.score, exposure: an.exposure.level })
         bm.close?.()
       } catch {
         scores.push({ name: f.name, score: null })
@@ -446,7 +592,14 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     mapRef.current?.showFlightPhotos(metas, footprintRadiusFor)
     const track = analyzeTrack(metas)
     const blurry = flagBlurry(scores)
-    setQa({ track, blurry, photoCount: metas.length, noGPS })
+    const pitches = metas.map((m) => m.gimbalPitch).filter((v) => v != null)
+    setQa({
+      track, blurry, photoCount: metas.length, noGPS,
+      over: scores.filter((x) => x.exposure === 'over').map((x) => x.name),
+      under: scores.filter((x) => x.exposure === 'under').map((x) => x.name),
+      model: metas.find((m) => m.model)?.model ?? null,
+      avgPitch: pitches.length ? pitches.reduce((a, b) => a + b, 0) / pitches.length : null,
+    })
     setStatus(null)
     e.target.value = ''
   }
@@ -518,12 +671,12 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
         : fmtVolume(m.result?.volumeM3 ?? m.result?.fillM3),
     }))
     const points = current.points.map((p) => ({ lng: p.lng, lat: p.lat, elev: p.elev, label: p.label }))
-    if (!dsm && !measurements.length && !points.length) {
+    if (!dsm && !measurements.length && !points.length && !contours) {
       setStatus('⚠️ No hay nada que exportar: mide algo o carga un DSM/terreno oficial primero.')
       return
     }
     const { faces, origin } = downloadDXF3D(current.name, {
-      dsm, measurements, points, gcps: current.gcps,
+      dsm, measurements, points, gcps: current.gcps, contours: contours?.contours,
     })
     setStatus(
       `🏗️ DXF 3D descargado (${faces ? `terreno de ${faces.toLocaleString('es-CH')} caras, ` : ''}` +
@@ -746,8 +899,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     const f = e.target.files?.[0]
     if (!f) return
     try {
-      const data = JSON.parse(await f.text())
-      if (!data.measurements || !data.points) throw new Error('formato no reconocido')
+      const data = sanitizeProject(JSON.parse(await f.text()))
+      if (!data) throw new Error('formato no reconocido')
       const p = { ...newProject(data.name ? `${data.name} (restaurado)` : 'Restaurado'), ...data, id: crypto.randomUUID() }
       setProjects((prev) => [...prev, p])
       setCurrentId(p.id)
@@ -768,6 +921,30 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
 
   if (!current) return null
 
+  // Catálogo de la paleta de comandos: todo lo que la app sabe hacer.
+  const commands = [
+    ...WORKSPACES.map((w) => ({ id: `ws-${w.id}`, label: `${w.icon} ${t(w.label)}`, group: 'Espacio de trabajo', keywords: t(w.hint), run: () => goWorkspace(w.id) })),
+    ...TOOLS.filter((x) => x.id !== 'pan').map((x) => ({ id: `tool-${x.id}`, label: x.label, group: 'Herramienta', keywords: t(x.hint), run: () => activateTool(x.id) })),
+    { id: 'weather', label: '🌤️ ¿Puedo volar ahora aquí?', group: 'Sitio', run: () => { goWorkspace('site'); checkWeather() } },
+    { id: 'center', label: '🚁 Centro DJI Mini 4 Pro', group: 'Vuelo', keywords: 'checklist baterias perfiles akku profile', run: () => setShowCenter(true) },
+    { id: 'terrain', label: '🏔️ Cargar terreno oficial (vista actual)', group: 'Procesar', run: () => { goWorkspace('process'); loadOfficialTerrain('dsm') } },
+    { id: 'contours', label: '〰️ Curvas de nivel', group: 'Medir', keywords: 'hohenlinien contour', run: () => { goWorkspace('measure'); toggleContours() } },
+    { id: 'slope', label: '📐 Mapa de pendientes', group: 'Medir', keywords: 'neigung gefalle slope', run: () => { goWorkspace('measure'); toggleSlope() } },
+    { id: '3d', label: '🧊 Vista 3D del terreno', group: 'Medir', run: () => (mapRef.current?.getDSM() ? setShow3D(true) : setStatus(t('⚠️ Carga primero un DSM (vuelo procesado o terreno oficial) para este análisis.'))) },
+    { id: 'facade', label: '🏢 Planos de fachada', group: 'Entregar', run: () => { goWorkspace('deliver'); setFacadeEditing('new') } },
+    { id: 'inspection', label: '📋 Inspecciones', group: 'Entregar', run: () => { goWorkspace('deliver'); setInspectionEditing('new') } },
+    { id: 'dxf', label: '🏗️ DXF 3D (CAD)', group: 'Entregar', keywords: 'archicad vectorworks autocad', run: exportCAD },
+    { id: 'xyz', label: '☁️ Nube XYZ', group: 'Entregar', run: exportXYZ },
+    { id: 'siteplan', label: '🗺️ Situationsplan', group: 'Entregar', run: exportSitePlan },
+    { id: 'stl', label: '🖨️ Descargar maqueta STL', group: 'Entregar', keywords: '3d druck bambu print', run: () => { goWorkspace('deliver'); printModel() } },
+    { id: 'gcp', label: '🎯 Editor de puntos de control GCP', group: 'Medir', run: () => setShowGcpEditor(true) },
+    { id: 'manual', label: '📖 Manual', group: 'Ayuda', run: () => setShowManual(true) },
+    { id: 'tour', label: '🎓 Tour guiado', group: 'Ayuda', run: () => { setSidebarOpen(true); setShowTour(true) } },
+    { id: 'theme', label: '🌗 Tema claro / oscuro', group: 'Ayuda', run: () => setTheme((v) => (v === 'dark' ? 'light' : 'dark')) },
+    { id: 'lang-es', label: 'Idioma: Español', group: 'Ayuda', run: () => setLang('es') },
+    { id: 'lang-de', label: 'Sprache: Deutsch (Schweiz)', group: 'Ayuda', run: () => setLang('de') },
+  ]
+
   return (
     <div className="app">
       <button
@@ -785,8 +962,14 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             <button className="mini" data-tour="manual" onClick={() => setShowManual(true)}>
               {t('📖 Manual')}
             </button>
-            <button className="mini" onClick={() => { setSidebarOpen(true); setTab('measure'); setShowTour(true) }}>
+            <button className="mini" onClick={() => { setSidebarOpen(true); setShowTour(true) }}>
               {t('🎓 Tour guiado')}
+            </button>
+            <button className="mini" onClick={() => setShowPalette(true)} title={t('Buscar cualquier función (Ctrl+K)')} data-testid="open-palette">
+              ⌨️
+            </button>
+            <button className="mini" onClick={() => setTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={t('Tema claro / oscuro')} data-testid="toggle-theme">
+              {theme === 'dark' ? '☀️' : '🌙'}
             </button>
             <button
               className={lang === 'es' ? 'mini lang-active' : 'mini'}
@@ -833,200 +1016,21 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
           </div>
         </section>
 
-        <nav className="tabs" data-tour="tabs">
-          <button className={tab === 'measure' ? 'active' : ''} onClick={() => setTab('measure')}>{t('📐 Medir')}</button>
-          <button className={tab === 'process' ? 'active' : ''} onClick={() => setTab('process')}>{t('⚙️ Procesar')}</button>
+        <nav className="tabs ws-tabs" data-tour="tabs">
+          {WORKSPACES.map((w) => (
+            <button key={w.id} className={tab === w.id ? 'active' : ''} title={t(w.hint)} onClick={() => goWorkspace(w.id)}>
+              <span className="ws-icon">{w.icon}</span>
+              <span className="ws-label">{t(w.label)}</span>
+            </button>
+          ))}
         </nav>
 
-        {tab === 'process' && (
-          <section className="block">
-            <label className="block-label">{t('Verificación en campo')}</label>
-            <label className="filebtn">
-              {t('📷 Verificar cobertura del vuelo')}
-              <input type="file" accept="image/jpeg" multiple hidden onChange={onCoverageFiles} />
-            </label>
-            <p className="hint">
-              Selecciona las fotos recién sacadas: el mapa muestra dónde disparó
-              el drone, y la app mide el <b>solape real</b>, busca <b>huecos</b> y
-              detecta <b>fotos borrosas</b> — todo <b>antes de irte del sitio</b>.
-            </p>
-            {qa && (
-              <div className={`weather-card weather-${qa.track?.level ?? 'warn'}`}>
-                <div className="weather-head">
-                  {(!qa.track || qa.track.level === 'warn') && '⚠️ Revisable antes de procesar'}
-                  {qa.track?.level === 'ok' && '✅ Vuelo apto para procesar'}
-                  {qa.track?.level === 'no' && '❌ Solape insuficiente — repite el vuelo'}
-                </div>
-                {qa.track ? (
-                  <div className="weather-data">
-                    <span>📷 {qa.photoCount} fotos</span>
-                    <span>🔁 solape {Math.round(qa.track.avgOverlap * 100)}%</span>
-                    <span>min {Math.round(qa.track.minOverlap * 100)}%</span>
-                    {qa.track.avgAltM != null && <span>⬆️ {qa.track.avgAltM.toFixed(0)} m</span>}
-                  </div>
-                ) : (
-                  <p className="hint">No se pudo derivar el solape (pocas fotos o sin patrón de rejilla).</p>
-                )}
-                {qa.track?.gaps.length > 0 && (
-                  <ul className="weather-reasons">
-                    {qa.track.gaps.map((g, i) => (
-                      <li key={i}>🕳️ Hueco tras {g.after}: {g.distM.toFixed(0)} m entre fotos ({Math.round(g.overlap * 100)}% solape)</li>
-                    ))}
-                  </ul>
-                )}
-                {qa.blurry.length > 0 && (
-                  <ul className="weather-reasons">
-                    {qa.blurry.slice(0, 6).map((b, i) => (
-                      <li key={i}>😵‍💫 Posible borrosa: {b.name}</li>
-                    ))}
-                    {qa.blurry.length > 6 && <li>… y {qa.blurry.length - 6} más</li>}
-                  </ul>
-                )}
-                {qa.blurry.length === 0 && qa.track && (
-                  <p className="hint">Nitidez uniforme en todas las fotos ✅</p>
-                )}
-                {qa.noGPS > 0 && <p className="hint">⚠️ {qa.noGPS} foto(s) sin GPS excluidas.</p>}
-              </div>
-            )}
-
-            <label className="block-label">{t('Fotos del vuelo → orto + DSM')}</label>
-            <ProcessPanel
-              projectName={current.name}
-              onLoadOrtho={(buf) => mapRef.current.loadOrtho(buf)}
-              onLoadDSM={(buf) => mapRef.current.loadDSM(buf)}
-              onStatus={setStatus}
-            />
-            <label className="block-label">{t('O carga GeoTIFF a mano')}</label>
-            <label className="filebtn">
-              {t('🗺️ Ortomosaico (GeoTIFF)')}
-              <input type="file" accept=".tif,.tiff" onChange={onOrthoFile} hidden />
-            </label>
-            <label className="filebtn">
-              {t('⛰️ DSM (GeoTIFF)')}
-              <input type="file" accept=".tif,.tiff" onChange={onDSMFile} hidden />
-            </label>
-            <label className="filebtn">
-              {t('⏮️ DSM del vuelo anterior (comparar)')}
-              <input
-                type="file" accept=".tif,.tiff" hidden
-                onChange={async (e) => {
-                  const f = e.target.files?.[0]
-                  if (!f) return
-                  try {
-                    await mapRef.current.loadDSMPrev(await f.arrayBuffer())
-                  } catch (err) {
-                    setStatus('Error al cargar el DSM anterior: ' + err.message)
-                  }
-                  e.target.value = ''
-                }}
-              />
-            </label>
-            <div className="row small">
-              <span>{t('Opacidad orto')}</span>
-              <input
-                type="range" min="0" max="1" step="0.05" defaultValue="1"
-                onChange={(e) => mapRef.current?.setOrthoOpacity(parseFloat(e.target.value))}
-              />
-            </div>
-            <button
-              onClick={() => {
-                if (mapRef.current?.getDSM()) setShow3D(true)
-                else setStatus('⚠️ Carga primero un DSM para ver el terreno en 3D.')
-              }}
-            >
-              {t('🧊 Vista 3D del terreno')}
-            </button>
-            <button
-              onClick={() => {
-                const res = mapRef.current?.toggleDiffHeatmap()
-                if (res === undefined) {
-                  setStatus('⚠️ Carga el DSM actual y el del vuelo anterior para el mapa de calor.')
-                } else if (res === null) {
-                  setStatus('Mapa de calor retirado.')
-                } else {
-                  setStatus(`🔥 Cambios entre vuelos: de ${res.minDz.toFixed(1)} m (azul, retirado) a +${res.maxDz.toFixed(1)} m (rojo, añadido).`)
-                }
-              }}
-            >
-              {t('🔥 Mapa de calor de cambios')}
-            </button>
-
-            <label className="block-label">{t('☀️ Sol y sombras')}</label>
-            <div className="row small">
-              <span>{t('Hora')}: <b>{shadowHour != null ? `${shadowHour}:00` : '—'}</b></span>
-              <input
-                type="range" min="5" max="21" step="1"
-                value={shadowHour ?? 12}
-                onChange={(e) => updateShadow(+e.target.value)}
-              />
-            </div>
-            <button onClick={() => { if (shadowHour == null) updateShadow(12); else clearShadow() }}>
-              {shadowHour != null ? t('☀️ Quitar sombras') : t('☀️ Ver sombras del terreno')}
-            </button>
-            <p className="hint">
-              {t('Proyecta las sombras del DSM a la hora elegida (hoy) — ve qué techos y zonas reciben sol. Requiere un DSM cargado.')}
-            </p>
-
-            <label className="block-label">{t('📒 Libro de vuelos')} ({(current.flights ?? []).length})</label>
-            <label className="filebtn">
-              {t('📒 Importar registro de vuelo (CSV)')}
-              <input type="file" accept=".csv,text/csv" hidden onChange={onFlightLog} />
-            </label>
-            {(current.flights ?? []).length > 0 && (
-              <>
-                <ul className="list">
-                  {(current.flights ?? []).map((fl) => (
-                    <li key={fl.id}>
-                      <span className="mrow">
-                        📒 {fl.date} · {fmtDuration(fl.durationS)} · {(fl.distanceM / 1000).toFixed(2)} km
-                        {fl.maxAltM != null ? ` · ${fl.maxAltM.toFixed(0)} m` : ''}
-                      </span>
-                      <button className="del" onClick={() => updateCurrent((p) => {
-                        p.flights = (p.flights ?? []).filter((x) => x.id !== fl.id)
-                        return p
-                      })}>✕</button>
-                    </li>
-                  ))}
-                </ul>
-                <button onClick={() => exportLogbookCSV(current.flights, current.name)}>
-                  {t('💾 Exportar libro de vuelos (CSV)')}
-                </button>
-              </>
-            )}
-            <p className="hint">
-              {t('Importa el CSV de Airdata/Litchi/registro de vuelo — se dibuja la traza y se registra duración, altura y distancia. Útil como libro de vuelos del operador.')}
-            </p>
-
-            <label className="block-label">{t('🇨🇭 Terreno oficial — sin volar')}</label>
-            <button onClick={() => loadOfficialTerrain('dsm')}>
-              {t('🏔️ Cargar terreno oficial (vista actual)')}
-            </button>
-            <button onClick={() => loadOfficialTerrain('prev')}>
-              {t('🏔️→⏮️ Terreno oficial como base de comparación')}
-            </button>
-            <p className="hint">
-              swissALTI3D (2 m/px): mide volúmenes, perfiles y 3D en cualquier
-              punto de Suiza <b>sin necesidad de vuelo</b>. O cárgalo como base
-              y compara tu vuelo contra el terreno oficial (🔥 mapa de calor)
-              para ver acopios, edificios o excavaciones nuevas.
-            </p>
-
-            <label className="block-label">{t('Interiores / cámara 360°')}</label>
-            <a className="filebtn applink" href="./360/">
-              {t('📷 Abrir Workpulse 360 ↗')}
-            </a>
-            <p className="hint">
-              {t('La medición con cámaras 360° (Insta360) es una app aparte, hecha para espacios interiores.')}
-            </p>
-          </section>
-        )}
-
-        {tab === 'measure' && (
+        {wsTools.length > 1 && (
           <>
             <section className="block" data-tour="tools">
               <label className="block-label">{t('Herramienta')}</label>
               <div className="tools">
-                {TOOLS.map((tl) => (
+                {wsTools.map((tl) => (
                   <button
                     key={tl.id}
                     className={tool === tl.id ? 'tool active' : 'tool'}
@@ -1049,7 +1053,11 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               )}
               <p className="hint">{t(TOOLS.find((tl) => tl.id === tool)?.hint ?? '')}</p>
             </section>
+          </>
+        )}
 
+        {tab === 'site' && (
+          <>
             <section className="block">
               <button
                 onClick={() => {
@@ -1108,6 +1116,19 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 </div>
               )}
             </section>
+          </>
+        )}
+
+        {tab === 'fly' && (
+          <>
+            <section className="block">
+              <button onClick={() => setShowCenter(true)} data-testid="open-center">
+                🚁 {t('Centro DJI Mini 4 Pro — perfiles, checklist, baterías')}
+              </button>
+              <p className="hint">
+                {t('Elige 🛫 Plan de vuelo o 🏠 Órbita arriba y dibuja sobre el mapa. En el Centro tienes los perfiles de captura por tipo de trabajo y la checklist previa al vuelo.')}
+              </p>
+            </section>
 
             {plan && (
               <section className="block plan-panel">
@@ -1164,6 +1185,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                     {Math.max(...plan.result.waypoints.map((w) => w.alt)).toFixed(0)} m
                     {plan.result.terrain.clampedCount > 0 && ` · ⚠️ ${plan.result.terrain.clampedCount} waypoints limitados a 20–120 m`}
                     . <b>Despega junto al primer waypoint</b> (las alturas son relativas a su terreno).
+                    {' '}{t('El tope de 120 m se aplica respecto al despegue; comprueba tú la altura sobre el terreno en laderas.')}
                   </p>
                 )}
                 <div className="plan-stats">
@@ -1175,9 +1197,21 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 </div>
                 {plan.result.tooMany && (
                   <p className="hint">
-                    {t('⚠️ Demasiados waypoints para DJI Fly (~180 máx). Sube la altura o reduce la zona.')}
+                    {t('⚠️ Demasiados waypoints para DJI Fly (máx. 200). Sube la altura o reduce la zona.')}
                   </p>
                 )}
+                {plan.result.intervalTooShort && (
+                  <p className="hint">
+                    {t('⚠️ A esta velocidad habría menos de 2 s entre fotos: si vuelas a mano con disparo temporizado, baja la velocidad.')}
+                  </p>
+                )}
+                <p className="hint">
+                  {t('Vuelo manual asistido: líneas cada {l} m, disparo temporizado cada {s} s a {v} m/s.', {
+                    l: plan.result.lineSpacingM.toFixed(0),
+                    s: Math.max(2, Math.floor(plan.result.photoSpacingM / plan.params.speed)),
+                    v: plan.params.speed,
+                  })}
+                </p>
                 {plan.result.durationMin > 25 && (
                   <p className="hint">{t('⚠️ Supera una batería (~30 min reales). Divide la zona en dos vuelos.')}</p>
                 )}
@@ -1239,7 +1273,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                   Niveles: {orbit.result.levels.map((l) => `${l.alt} m (cámara ${l.pitch}°)`).join(' · ')}
                 </p>
                 {orbit.result.tooMany && (
-                  <p className="hint">⚠️ Demasiados waypoints (~180 máx). Baja las fotos por vuelta.</p>
+                  <p className="hint">{t('⚠️ Demasiados waypoints (máx. 200). Baja las fotos por vuelta.')}</p>
                 )}
                 <button
                   disabled={orbit.result.tooMany}
@@ -1257,6 +1291,230 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 </p>
               </section>
             )}
+
+            <section className="block">
+            <label className="block-label">{t('Verificación en campo')}</label>
+            <label className="filebtn">
+              {t('📷 Verificar cobertura del vuelo')}
+              <input type="file" accept="image/jpeg" multiple hidden onChange={onCoverageFiles} />
+            </label>
+            <p className="hint">
+              Selecciona las fotos recién sacadas: el mapa muestra dónde disparó
+              el drone, y la app mide el <b>solape real</b>, busca <b>huecos</b> y
+              detecta <b>fotos borrosas</b> — todo <b>antes de irte del sitio</b>.
+            </p>
+            {qa && (
+              <div className={`weather-card weather-${qa.track?.level ?? 'warn'}`}>
+                <div className="weather-head">
+                  {(!qa.track || qa.track.level === 'warn') && '⚠️ Revisable antes de procesar'}
+                  {qa.track?.level === 'ok' && '✅ Vuelo apto para procesar'}
+                  {qa.track?.level === 'no' && '❌ Solape insuficiente — repite el vuelo'}
+                </div>
+                {qa.track ? (
+                  <div className="weather-data">
+                    <span>📷 {qa.photoCount} fotos</span>
+                    <span>🔁 solape {Math.round(qa.track.avgOverlap * 100)}%</span>
+                    <span>min {Math.round(qa.track.minOverlap * 100)}%</span>
+                    {qa.track.avgAltM != null && <span>⬆️ {qa.track.avgAltM.toFixed(0)} m</span>}
+                  </div>
+                ) : (
+                  <p className="hint">No se pudo derivar el solape (pocas fotos o sin patrón de rejilla).</p>
+                )}
+                {qa.track?.gaps.length > 0 && (
+                  <ul className="weather-reasons">
+                    {qa.track.gaps.map((g, i) => (
+                      <li key={i}>🕳️ Hueco tras {g.after}: {g.distM.toFixed(0)} m entre fotos ({Math.round(g.overlap * 100)}% solape)</li>
+                    ))}
+                  </ul>
+                )}
+                {qa.blurry.length > 0 && (
+                  <ul className="weather-reasons">
+                    {qa.blurry.slice(0, 6).map((b, i) => (
+                      <li key={i}>😵‍💫 Posible borrosa: {b.name}</li>
+                    ))}
+                    {qa.blurry.length > 6 && <li>… y {qa.blurry.length - 6} más</li>}
+                  </ul>
+                )}
+                {qa.blurry.length === 0 && qa.track && (
+                  <p className="hint">Nitidez uniforme en todas las fotos ✅</p>
+                )}
+                {(qa.over?.length > 0 || qa.under?.length > 0) && (
+                  <ul className="weather-reasons">
+                    {qa.over.length > 0 && <li>🔆 {t('{n} foto(s) sobreexpuestas (zonas quemadas)', { n: qa.over.length })}: {qa.over.slice(0, 3).join(', ')}{qa.over.length > 3 ? '…' : ''}</li>}
+                    {qa.under.length > 0 && <li>🌑 {t('{n} foto(s) subexpuestas (demasiado oscuras)', { n: qa.under.length })}: {qa.under.slice(0, 3).join(', ')}{qa.under.length > 3 ? '…' : ''}</li>}
+                  </ul>
+                )}
+                {(qa.model || qa.avgPitch != null) && (
+                  <p className="hint">
+                    {qa.model && <>📷 {t('Cámara')}: {qa.model} · </>}
+                    {qa.avgPitch != null && <>{t('inclinación media de cámara')} {qa.avgPitch.toFixed(0)}° ({t('−90° = vertical')})</>}
+                  </p>
+                )}
+                {qa.noGPS > 0 && <p className="hint">⚠️ {qa.noGPS} foto(s) sin GPS excluidas.</p>}
+              </div>
+            )}
+
+            <label className="block-label">{t('📒 Libro de vuelos')} ({(current.flights ?? []).length})</label>
+            <label className="filebtn">
+              {t('📒 Importar registro de vuelo (CSV)')}
+              <input type="file" accept=".csv,text/csv" hidden onChange={onFlightLog} />
+            </label>
+            {(current.flights ?? []).length > 0 && (
+              <>
+                <ul className="list">
+                  {(current.flights ?? []).map((fl) => (
+                    <li key={fl.id}>
+                      <span className="mrow">
+                        📒 {fl.date} · {fmtDuration(fl.durationS)} · {(fl.distanceM / 1000).toFixed(2)} km
+                        {fl.maxAltM != null ? ` · ${fl.maxAltM.toFixed(0)} m` : ''}
+                      </span>
+                      <button className="del" onClick={() => updateCurrent((p) => {
+                        p.flights = (p.flights ?? []).filter((x) => x.id !== fl.id)
+                        return p
+                      })}>✕</button>
+                    </li>
+                  ))}
+                </ul>
+                <button onClick={() => exportLogbookCSV(current.flights, current.name)}>
+                  {t('💾 Exportar libro de vuelos (CSV)')}
+                </button>
+              </>
+            )}
+            <p className="hint">
+              {t('Importa el CSV de Airdata/Litchi/registro de vuelo — se dibuja la traza y se registra duración, altura y distancia. Útil como libro de vuelos del operador.')}
+            </p>
+            </section>
+          </>
+        )}
+
+        {tab === 'process' && (
+          <section className="block">
+            <label className="block-label">{t('Fotos del vuelo → orto + DSM')}</label>
+            <ProcessPanel
+              projectName={current.name}
+              onLoadOrtho={(buf) => mapRef.current.loadOrtho(buf)}
+              onLoadDSM={(buf) => mapRef.current.loadDSM(buf)}
+              onStatus={setStatus}
+            />
+            <label className="block-label">{t('O carga GeoTIFF a mano')}</label>
+            <label className="filebtn">
+              {t('🗺️ Ortomosaico (GeoTIFF)')}
+              <input type="file" accept=".tif,.tiff" onChange={onOrthoFile} hidden />
+            </label>
+            <label className="filebtn">
+              {t('⛰️ DSM (GeoTIFF)')}
+              <input type="file" accept=".tif,.tiff" onChange={onDSMFile} hidden />
+            </label>
+            <label className="filebtn">
+              {t('⏮️ DSM del vuelo anterior (comparar)')}
+              <input
+                type="file" accept=".tif,.tiff" hidden
+                onChange={async (e) => {
+                  const f = e.target.files?.[0]
+                  if (!f) return
+                  try {
+                    await mapRef.current.loadDSMPrev(await f.arrayBuffer())
+                  } catch (err) {
+                    setStatus('Error al cargar el DSM anterior: ' + err.message)
+                  }
+                  e.target.value = ''
+                }}
+              />
+            </label>
+            <div className="row small">
+              <span>{t('Opacidad orto')}</span>
+              <input
+                type="range" min="0" max="1" step="0.05" defaultValue="1"
+                onChange={(e) => mapRef.current?.setOrthoOpacity(parseFloat(e.target.value))}
+              />
+            </div>
+
+            <label className="block-label">{t('🇨🇭 Terreno oficial — sin volar')}</label>
+            <button onClick={() => loadOfficialTerrain('dsm')}>
+              {t('🏔️ Cargar terreno oficial (vista actual)')}
+            </button>
+            <button onClick={() => loadOfficialTerrain('prev')}>
+              {t('🏔️→⏮️ Terreno oficial como base de comparación')}
+            </button>
+            <p className="hint">
+              swissALTI3D (2 m/px): mide volúmenes, perfiles y 3D en cualquier
+              punto de Suiza <b>sin necesidad de vuelo</b>. O cárgalo como base
+              y compara tu vuelo contra el terreno oficial (🔥 mapa de calor)
+              para ver acopios, edificios o excavaciones nuevas.
+            </p>
+
+            <label className="block-label">{t('Interiores / cámara 360°')}</label>
+            <a className="filebtn applink" href="./360/">
+              {t('📷 Abrir Workpulse 360 ↗')}
+            </a>
+            <p className="hint">
+              {t('La medición con cámaras 360° (Insta360) es una app aparte, hecha para espacios interiores.')}
+            </p>
+          </section>
+        )}
+
+        {tab === 'measure' && (
+          <>
+            <RoofPanel
+              roof={current.roof}
+              projectName={current.name}
+              active={tool === 'roof'}
+              onChange={(mut) => updateCurrent((p) => { p.roof = mut(structuredClone(p.roof ?? { facets: [], wastePct: 10, prices: {}, counts: {} })); return p })}
+              onStatus={setStatus}
+            />
+
+            <section className="block">
+              <label className="block-label">{t('Análisis del terreno (DSM)')}</label>
+            <button
+              onClick={() => {
+                if (mapRef.current?.getDSM()) setShow3D(true)
+                else setStatus('⚠️ Carga primero un DSM para ver el terreno en 3D.')
+              }}
+            >
+              {t('🧊 Vista 3D del terreno')}
+            </button>
+            <button
+              onClick={() => {
+                const res = mapRef.current?.toggleDiffHeatmap()
+                if (res === undefined) {
+                  setStatus('⚠️ Carga el DSM actual y el del vuelo anterior para el mapa de calor.')
+                } else if (res === null) {
+                  setStatus('Mapa de calor retirado.')
+                } else {
+                  setStatus(`🔥 Cambios entre vuelos: de ${res.minDz.toFixed(1)} m (azul, retirado) a +${res.maxDz.toFixed(1)} m (rojo, añadido).`)
+                }
+              }}
+            >
+              {t('🔥 Mapa de calor de cambios')}
+            </button>
+              <button onClick={toggleContours} data-testid="btn-contours">
+                {contours ? t('〰️ Quitar curvas de nivel') : t('〰️ Curvas de nivel')}
+              </button>
+              <button onClick={toggleSlope} data-testid="btn-slope">
+                {slopeOn ? t('📐 Quitar mapa de pendientes') : t('📐 Mapa de pendientes')}
+              </button>
+              {contours && (
+                <p className="hint">
+                  {t('Equidistancia')} {contours.interval} m · {contours.contours.length} {t('curvas')} ({contours.minZ.toFixed(1)}–{contours.maxZ.toFixed(1)} m). {t('Se incluyen en el 🏗️ DXF 3D (capa CURVAS).')}
+                </p>
+              )}
+
+            <label className="block-label">{t('☀️ Sol y sombras')}</label>
+            <div className="row small">
+              <span>{t('Hora')}: <b>{shadowHour != null ? `${shadowHour}:00` : '—'}</b></span>
+              <input
+                type="range" min="5" max="21" step="1"
+                value={shadowHour ?? 12}
+                onChange={(e) => updateShadow(+e.target.value)}
+              />
+            </div>
+            <button onClick={() => { if (shadowHour == null) updateShadow(12); else clearShadow() }}>
+              {shadowHour != null ? t('☀️ Quitar sombras') : t('☀️ Ver sombras del terreno')}
+            </button>
+            <p className="hint">
+              {t('Proyecta las sombras del DSM a la hora elegida (hoy) — ve qué techos y zonas reciben sol. Requiere un DSM cargado.')}
+            </p>
+            </section>
 
             <section className="block grow" data-tour="lists">
               <label className="block-label">{t('Mediciones')} ({current.measurements.length})</label>
@@ -1311,6 +1569,30 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               </ul>
 
               <label className="block-label">
+                {t('Puntos de control GCP')} ({current.gcps.length})
+                <span>
+                  <button className="mini" onClick={addGCP}>{t('+ añadir')}</button>{' '}
+                  <button className="mini" onClick={() => setShowGcpEditor(true)}>{t('🎯 editor')}</button>
+                </span>
+              </label>
+              <ul className="list">
+                {current.gcps.map((g) => (
+                  <li key={g.id}>
+                    <span className="mrow">🎯 {g.name} — {g.lat.toFixed(5)}, {g.lng.toFixed(5)}, {g.elev} m</span>
+                  </li>
+                ))}
+                {current.gcps.length === 0 && (
+                  <li className="muted">{t('Sin GCP. Necesarios para precisión topográfica.')}</li>
+                )}
+              </ul>
+            </section>
+          </>
+        )}
+
+        {tab === 'deliver' && (
+          <>
+            <section className="block">
+              <label className="block-label">
                 {t('🏢 Planos de fachada')} ({(current.facades ?? []).length})
                 <button className="mini" onClick={() => setFacadeEditing('new')}>{t('✏️ nuevo')}</button>
               </label>
@@ -1362,24 +1644,6 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                   <li className="muted">{t('Informe de defectos con fotos anotadas (tejados, fachadas).')}</li>
                 )}
               </ul>
-
-              <label className="block-label">
-                {t('Puntos de control GCP')} ({current.gcps.length})
-                <span>
-                  <button className="mini" onClick={addGCP}>{t('+ añadir')}</button>{' '}
-                  <button className="mini" onClick={() => setShowGcpEditor(true)}>{t('🎯 editor')}</button>
-                </span>
-              </label>
-              <ul className="list">
-                {current.gcps.map((g) => (
-                  <li key={g.id}>
-                    <span className="mrow">🎯 {g.name} — {g.lat.toFixed(5)}, {g.lng.toFixed(5)}, {g.elev} m</span>
-                  </li>
-                ))}
-                {current.gcps.length === 0 && (
-                  <li className="muted">{t('Sin GCP. Necesarios para precisión topográfica.')}</li>
-                )}
-              </ul>
             </section>
 
             <section className="block export" data-tour="export">
@@ -1410,6 +1674,27 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                   <input type="file" accept=".json" hidden onChange={restoreProject} />
                 </label>
               </div>
+            </section>
+
+            <section className="block">
+              <label className="block-label">{t('🖨️ Maqueta para impresión 3D')}</label>
+              <div className="row small">
+                <span>{t('Escala')}</span>
+                <select value={stlOpts.scale} onChange={(e) => setStlOpts((o) => ({ ...o, scale: +e.target.value }))}>
+                  <option value={0}>{t('Automática (cama 250 mm)')}</option>
+                  {PRINT_SCALES.map((s) => <option key={s} value={s}>1:{s}</option>)}
+                </select>
+              </div>
+              <div className="row small">
+                <span>{t('Exageración vertical')}</span>
+                <select value={stlOpts.zExag} onChange={(e) => setStlOpts((o) => ({ ...o, zExag: +e.target.value }))}>
+                  {[1, 1.5, 2, 3].map((z) => <option key={z} value={z}>×{z}</option>)}
+                </select>
+              </div>
+              <button onClick={printModel} data-testid="btn-stl">{t('🖨️ Descargar maqueta STL')}</button>
+              <p className="hint">
+                {t('Convierte el DSM cargado (vuelo, terreno oficial o superficie oficial con edificios) en un sólido cerrado con base, en milímetros, listo para Bambu Studio / OrcaSlicer.')}
+              </p>
             </section>
           </>
         )}
@@ -1547,7 +1832,9 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             onClose={() => setInspectionEditing(null)}
           />
         )}
-        {showTour && <GuidedTour onClose={() => setShowTour(false)} />}
+        {showTour && <GuidedTour onClose={() => setShowTour(false)} onWorkspace={setTab} />}
+        {showCenter && <DroneCenter projects={projects} projectName={current.name} onClose={() => setShowCenter(false)} />}
+        {showPalette && <CommandPalette commands={commands} onClose={() => setShowPalette(false)} />}
         {showGcpEditor && (
           <GcpEditor
             gcps={current.gcps}

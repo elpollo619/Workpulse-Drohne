@@ -14,18 +14,29 @@
 // foros MavicPilots); DJI no documenta oficialmente valores para el Mini 4 Pro.
 
 import { zipSync, strToU8 } from 'fflate'
+import { mPerDegLat, mPerDegLon } from './geo.js'
 
-// Óptica del DJI Mini 4 Pro (sensor 1/1.3", 24 mm equivalentes).
+// Óptica del DJI Mini 4 Pro (sensor 1/1.3", 24 mm equivalentes). DJI no
+// publica las dimensiones del sensor: se derivan del píxel de 2,4 µm × 4032 px
+// y de la focal real del EXIF (6,72 mm). Incertidumbre ±3 % — ver
+// docs/DJI_MINI_4_PRO.md. (Hasta la v0.1 se usaban 9,8 × 7,3 / 6,7 mm, que
+// sobrestimaban la huella un 2–4 %.)
 export const MINI4PRO = {
-  sensorWidthMM: 9.8,
-  sensorHeightMM: 7.3,
-  focalMM: 6.7,
+  sensorWidthMM: 9.6,
+  sensorHeightMM: 7.2,
+  focalMM: 6.72,
   imageWidthPX: 4032, // modo 12 MP (por defecto)
   imageHeightPX: 3024,
 }
 
-const METERS_PER_DEG_LAT = 110540
-const metersPerDegLon = (lat) => 111320 * Math.cos((lat * Math.PI) / 180)
+/** Límite oficial de waypoints por misión en DJI Fly. */
+export const MAX_WAYPOINTS = 200
+/** Intervalo mínimo entre fotos a 12 MP (disparo temporizado). */
+export const MIN_PHOTO_INTERVAL_S = 2
+
+// Latitud media de Suiza: exacto aquí (±0.03 %), < 0.6 % en el resto del mundo.
+const METERS_PER_DEG_LAT = mPerDegLat(46.8)
+const metersPerDegLon = mPerDegLon
 
 /**
  * Calcula la rejilla de vuelo dentro de un polígono.
@@ -105,7 +116,11 @@ export function planGrid(ring, opts = {}) {
     durationMin,
     lineSpacingM: lineSpacing,
     photoSpacingM: photoSpacing,
-    tooMany: waypoints.length > 180, // límite práctico de waypoints en DJI Fly
+    tooMany: waypoints.length > MAX_WAYPOINTS,
+    // Tiempo entre fotos a la velocidad elegida (relevante si se vuela a mano
+    // con disparo temporizado: por debajo de 2 s la cámara no llega).
+    photoIntervalS: photoSpacing / speed,
+    intervalTooShort: photoSpacing / speed < MIN_PHOTO_INTERVAL_S,
   }
 }
 
@@ -246,7 +261,7 @@ export function planOrbit(center, opts = {}) {
     durationMin,
     maxAlt,
     levels: levels.map((l) => ({ alt: round1(l.alt), pitch: l.pitch })),
-    tooMany: waypoints.length > 180,
+    tooMany: waypoints.length > MAX_WAYPOINTS,
   }
 }
 

@@ -26,6 +26,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Sin pruebas en verde no se publica nada.
+      - run: npm test
       - run: npm run build
       - run: touch dist/.nojekyll
       - name: Publicar en gh-pages

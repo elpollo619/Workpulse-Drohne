@@ -7,6 +7,7 @@
 // con coordenadas en píxeles de imagen (y hacia abajo) y metersPerPx conocido.
 
 import { t } from './i18n.js'
+import { esc } from './html.js'
 
 const S = (v) => (Math.round(v * 100) / 100).toString()
 
@@ -65,7 +66,7 @@ export function buildFacadeSVG({ facadeName, projectName, elements, metersPerPx,
   const line = (x1, y1, x2, y2, w = 0.35) =>
     `<line x1="${S(x1)}" y1="${S(y1)}" x2="${S(x2)}" y2="${S(y2)}" stroke="#000" stroke-width="${w}"/>`
   const txt = (x, y, text, size = 2.5, anchor = 'middle') =>
-    `<text x="${S(x)}" y="${S(y)}" font-size="${size}" font-family="Helvetica, Arial, sans-serif" text-anchor="${anchor}" fill="#000">${text}</text>`
+    `<text x="${S(x)}" y="${S(y)}" font-size="${size}" font-family="Helvetica, Arial, sans-serif" text-anchor="${anchor}" fill="#000">${esc(text)}</text>`
 
   // Cota estilo suizo: línea fina con trazos oblicuos y valor encima.
   const dimTick = (x, y) => `<line x1="${S(x - 0.9)}" y1="${S(y + 0.9)}" x2="${S(x + 0.9)}" y2="${S(y - 0.9)}" stroke="#000" stroke-width="0.3"/>`
@@ -198,7 +199,7 @@ export function openFacadePDF(opts) {
   const res = buildFacadeSVG(opts)
   if (!res) return null
   const landscape = res.widthMM > res.heightMM
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${opts.facadeName}</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(opts.facadeName)}</title>
 <style>@page{size:A4 ${landscape ? 'landscape' : 'portrait'};margin:8mm}body{margin:0;display:flex;justify-content:center}
 svg{display:block}@media print{body{width:auto}}</style></head><body>${res.svg}
 <script>window.onload=()=>setTimeout(()=>window.print(),300)</scr` + `ipt></body></html>`
