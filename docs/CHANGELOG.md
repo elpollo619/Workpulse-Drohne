@@ -1,5 +1,20 @@
 # Registro de cambios
 
+## 0.4.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+### Nuevo
+- **Cortina antes/después**: al elegir una ortofoto histórica aparece un deslizador que la compara con la actual
+  sobre el mismo mapa.
+- **Doble rejilla** en el plan de vuelo: segunda pasada perpendicular para tejados inclinados y modelos 3D.
+- **Peligros naturales** en la Radiografía y su PDF: nivel del mapa cantonal de peligros en el punto (servicio
+  geodienste.ch; verificado en el cantón de Berna).
+- **Aviso de versión nueva** cuando el navegador ha descargado una actualización.
+
+### Sin validar
+- El mapa de peligros solo se ha comprobado en Berna; otros cantones pueden no publicarlo por este servicio (la app
+  lo indica como «sin dato»). El servicio no devuelve el proceso concreto (agua, deslizamiento…) en su capa resumen.
+- La doble rejilla, como el resto de misiones, no se ha volado.
+
 ## 0.3.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 ### Nuevo

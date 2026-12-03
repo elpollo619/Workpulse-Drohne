@@ -14,5 +14,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 
 // Modo offline: la app queda cacheada y usable en campo sin conexión.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {})
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    reg.addEventListener('updatefound', () => {
+      const sw = reg.installing
+      sw?.addEventListener('statechange', () => {
+        // Ya había una versión controlando la página → esta es una actualización.
+        if (sw.state === 'installed' && navigator.serviceWorker.controller) window.dispatchEvent(new Event('workpulse-update'))
+      })
+    })
+  }).catch(() => {})
 }

@@ -190,6 +190,34 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
     else if (tool === 'point' || tool === 'solar' || tool === 'intel' || tool === 'orbit') map.pm.enableDraw('Marker', { markerStyle: { icon: DefaultIcon } })
   }, [tool])
 
+  // Recorta la ortofoto histórica a la izquierda de la cortina y mueve la línea.
+  const swipeRef = useRef(null)
+  const swipeLineRef = useRef(null)
+  function applySwipe() {
+    const map = mapRef.current
+    const layer = histRef.current
+    const line = swipeLineRef.current
+    const frac = swipeRef.current
+    const on = layer && frac != null
+    if (line) {
+      line.style.display = on ? 'block' : 'none'
+      if (on) line.style.left = `${frac * 100}%`
+    }
+    const el = layer?.getContainer?.()
+    if (!el) return
+    if (!on) { el.style.clip = ''; return }
+    const size = map.getSize()
+    const nw = map.containerPointToLayerPoint([0, 0])
+    const se = map.containerPointToLayerPoint([size.x * frac, size.y])
+    el.style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${nw.x}px)`
+  }
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    map.on('move zoom resize', applySwipe)
+    return () => map.off('move zoom resize', applySwipe)
+  }, [])
+
   useImperativeHandle(ref, () => ({
     async loadOrtho(buffer) {
       onStatus?.('Cargando ortomosaico…')
@@ -296,6 +324,12 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
       histRef.current = L.tileLayer(orthoYearURL(year), {
         maxZoom: 22, maxNativeZoom: 20, zIndex: 5, attribution: `© swisstopo (SWISSIMAGE ${year})`,
       }).addTo(map)
+      applySwipe()
+    },
+    /** Cortina antes/después: la ortofoto histórica ocupa la fracción izquierda (0–1); null = toda la vista. */
+    setSwipe(fraction) {
+      swipeRef.current = fraction
+      applySwipe()
     },
     /** Superpone (o quita, con dsm=null) el mapa de pendientes del DSM. */
     showSlope(dsm) {
@@ -537,7 +571,12 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
     },
   }))
 
-  return <div ref={containerRef} className="map" />
+  return (
+    <>
+      <div ref={containerRef} className="map" />
+      <div ref={swipeLineRef} className="swipe-line" style={{ display: 'none' }} />
+    </>
+  )
 })
 
 export default MapView

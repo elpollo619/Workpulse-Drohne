@@ -214,3 +214,5 @@ Recomendaciones de integración:
 Todos los servicios de la Confederación usados son de libre acceso (OGD) y exigen citar la fuente («© swisstopo»,
 etc.); condiciones en [SWISS_GEODATA.md](SWISS_GEODATA.md) §8. Privacidad: a estos servicios solo llega la
 coordenada consultada; ninguna foto ni dato de cliente.
+
+| Mapa de peligros naturales (v0.4) | `geodienste.ch/db/gefahrenkarten_v1_3_0/deu` WFS, capa `ms:synoptisches_gefahrengebiet`, GeoJSON | `swiss.js` · `fetchHazardAt` | Recuadro de 4 m alrededor del punto | 12 s | «Sin dato» |

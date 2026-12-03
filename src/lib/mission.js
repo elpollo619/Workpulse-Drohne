@@ -47,6 +47,7 @@ const metersPerDegLon = mPerDegLon
  * @param {number} opts.frontOverlap     solape frontal 0-1 (def. 0.8)
  * @param {number} opts.sideOverlap      solape lateral 0-1 (def. 0.7)
  * @param {number} opts.speed            velocidad m/s (def. 5)
+ * @param {boolean} [opts.cross]         doble rejilla: añade una pasada perpendicular
  * @returns {{ waypoints:Array<{lng,lat}>, lines:number, photoCount:number,
  *            gsdCM:number, distanceM:number, durationMin:number,
  *            lineSpacingM:number, photoSpacingM:number, tooMany:boolean }}
@@ -69,41 +70,51 @@ export function planGrid(ring, opts = {}) {
   const toXY = ([lng, lat]) => [(lng - lng0) * kx, (lat - lat0) * METERS_PER_DEG_LAT]
   const toLngLat = ([x, y]) => [lng0 + x / kx, lat0 + y / METERS_PER_DEG_LAT]
 
-  const pts = ring.map(toXY)
-  const ys = pts.map((p) => p[1])
-  const minY = Math.min(...ys)
-  const maxY = Math.max(...ys)
-
-  // Escaneo: líneas este-oeste separadas lineSpacing, recortadas al polígono.
-  const rows = []
-  for (let y = minY + lineSpacing / 2; y <= maxY; y += lineSpacing) {
-    const xs = []
-    for (let i = 0; i < pts.length; i++) {
-      const [x1, y1] = pts[i]
-      const [x2, y2] = pts[(i + 1) % pts.length]
-      if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
-        xs.push(x1 + ((y - y1) * (x2 - x1)) / (y2 - y1))
-      }
-    }
-    xs.sort((a, b) => a - b)
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      // Margen de media huella para cubrir el borde del polígono.
-      rows.push({ y, x1: xs[k] - photoSpacing / 2, x2: xs[k + 1] + photoSpacing / 2 })
-    }
-  }
-
-  // Serpentina: fotos equiespaciadas a lo largo de cada línea, alternando sentido.
+  // Una pasada de serpentina sobre un polígono en metros. swap=true intercambia
+  // los ejes: las líneas van norte-sur (segunda pasada de la doble rejilla).
   const waypoints = []
   let distance = 0
-  rows.forEach((row, i) => {
-    const len = row.x2 - row.x1
-    const n = Math.max(2, Math.ceil(len / photoSpacing) + 1)
-    const xsRow = Array.from({ length: n }, (_, j) => row.x1 + (j * len) / (n - 1))
-    if (i % 2 === 1) xsRow.reverse()
-    for (const x of xsRow) waypoints.push(toLngLat([x, row.y]))
-    distance += len
-    if (i > 0) distance += lineSpacing
-  })
+  let lineCount = 0
+  const pass = (swap) => {
+    const pts = ring.map(toXY).map(([x, y]) => (swap ? [y, x] : [x, y]))
+    const ys = pts.map((p) => p[1])
+    const minY = Math.min(...ys)
+    const maxY = Math.max(...ys)
+
+    // Escaneo: líneas separadas lineSpacing, recortadas al polígono.
+    const rows = []
+    for (let y = minY + lineSpacing / 2; y <= maxY; y += lineSpacing) {
+      const xs = []
+      for (let i = 0; i < pts.length; i++) {
+        const [x1, y1] = pts[i]
+        const [x2, y2] = pts[(i + 1) % pts.length]
+        if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
+          xs.push(x1 + ((y - y1) * (x2 - x1)) / (y2 - y1))
+        }
+      }
+      xs.sort((a, b) => a - b)
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        // Margen de media huella para cubrir el borde del polígono.
+        rows.push({ y, x1: xs[k] - photoSpacing / 2, x2: xs[k + 1] + photoSpacing / 2 })
+      }
+    }
+
+    // Serpentina: fotos equiespaciadas a lo largo de cada línea, alternando sentido.
+    rows.forEach((row, i) => {
+      const len = row.x2 - row.x1
+      const n = Math.max(2, Math.ceil(len / photoSpacing) + 1)
+      const xsRow = Array.from({ length: n }, (_, j) => row.x1 + (j * len) / (n - 1))
+      if (i % 2 === 1) xsRow.reverse()
+      for (const x of xsRow) waypoints.push(toLngLat(swap ? [row.y, x] : [x, row.y]))
+      distance += len
+      if (i > 0) distance += lineSpacing
+    })
+    lineCount += rows.length
+  }
+  pass(false)
+  // Doble rejilla: segunda pasada perpendicular (tejados inclinados, modelos 3D).
+  if (opts.cross) pass(true)
+  const rows = { length: lineCount }
 
   const durationMin = (distance / speed + rows.length * 4 + 90) / 60
 

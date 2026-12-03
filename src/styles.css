@@ -797,3 +797,5 @@ input.num {
 .server-box input { width: 100%; margin-bottom: 6px; }
 
 .year-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 110px; overflow-y: auto; }
+
+.swipe-line { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #fff; box-shadow: 0 0 6px rgba(0,0,0,.7); z-index: 900; pointer-events: none; }

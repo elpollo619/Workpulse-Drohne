@@ -63,6 +63,13 @@ const WORKSPACES = [
 ]
 const wsOfTool = (toolId) => WORKSPACES.find((w) => w.id !== 'process' && w.id !== 'deliver' && w.tools.includes(toolId) && toolId !== 'pan')?.id ?? 'measure'
 
+// Niveles y procesos del mapa de peligros (claves del servicio → texto).
+const HAZARD_LABEL = {
+  erheblich: 'peligro considerable (zona roja)', mittel: 'peligro medio (zona azul)', gering: 'peligro bajo (zona amarilla)',
+  restgefaehrdung: 'peligro residual', nicht_gefaehrdet: 'sin peligro conocido',
+}
+const HAZARD_PROC = { wasser: 'agua / inundación', rutschung: 'deslizamiento', sturz: 'caída de rocas', lawine: 'aludes' }
+
 const BASE_MODES = [
   { id: 'min', label: 'Cota mínima' },
   { id: 'mean', label: 'Cota media' },
@@ -88,6 +95,7 @@ export default function App() {
   const [orthoYears, setOrthoYears] = useState(null) // años con ortofoto real en el centro del mapa
   const [orthoYear, setOrthoYear] = useState(null)
   const [zCheck, setZCheck] = useState(null) // control de exactitud en cota
+  const [swipe, setSwipe] = useState(0.5) // cortina antes/después (fracción de la vista)
   const [dsmInfo, setDsmInfo] = useState(null) // modelo cargado en este proyecto
   const [missionFormat, setMissionFormat] = useState(() => localStorage.getItem('workpulse.missionFormat') || 'fly-straight')
   const [theme, setTheme] = useState(() => localStorage.getItem('workpulse.theme') || 'dark')
@@ -119,6 +127,13 @@ export default function App() {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('workpulse.theme', theme)
   }, [theme])
+
+  // Aviso cuando el navegador ha descargado una versión nueva de la app.
+  useEffect(() => {
+    const onUpdate = () => setStatus(t('🆕 Hay una versión nueva de Workpulse Drohne: recarga la página para usarla.'))
+    window.addEventListener('workpulse-update', onUpdate)
+    return () => window.removeEventListener('workpulse-update', onUpdate)
+  }, [])
 
   // Ctrl/⌘+K abre la paleta de comandos desde cualquier sitio.
   useEffect(() => {
@@ -160,6 +175,7 @@ export default function App() {
   function pickOrthoYear(year) {
     setOrthoYear(year)
     mapRef.current?.setOrthoYear(year)
+    mapRef.current?.setSwipe(year != null ? swipe : null)
     if (year != null) setStatus(`🕰️ ${t('Ortofoto de')} ${year} — © swisstopo`)
   }
 
@@ -616,8 +632,10 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       : intel.oereb
         ? `<p>Extracto no disponible aquí (cantón ${esc(intel.oereb.canton) || '—'}). Consulta el catastro ÖREB cantonal.</p>`
         : '<p>Sin datos ÖREB en este punto.</p>'}
+<h2>Peligros naturales (mapa cantonal, geodienste.ch)</h2><p>${intel.hazard
+      ? `Nivel sinóptico en el punto: <b>${esc(HAZARD_LABEL[intel.hazard.level])}</b>${Object.entries(intel.hazard.processes).filter(([, v]) => v).map(([k]) => ` · ${esc(HAZARD_PROC[k])}`).join('')}${intel.hazard.complete && intel.hazard.complete !== 'vollstaendig' ? ' (evaluación incompleta)' : ''}.`
+      : 'Sin dato en este punto (el cantón no lo publica por este servicio o está fuera del perímetro evaluado). Consulta el geoportal cantonal.'}</p>
 <h2>Suelo y riesgos (BAFU, BAG, swisstopo)</h2><p>${intel.geology?.litho || intel.geology?.description ? `Geología: ${esc(intel.geology.litho ?? intel.geology.description)}. ` : ''}${intel.soilClass ? `Clase de terreno de cimentación sísmica (SIA 261): <b>${esc(intel.soilClass)}</b>. ` : ''}${intel.radonPct != null ? `Probabilidad de superar el valor de referencia de radón: <b>${esc(intel.radonPct)} %</b>.` : ''}${!intel.geology && !intel.soilClass && intel.radonPct == null ? 'Sin datos.' : ''}</p>
-<p style="font-size:11px;color:#666">Los mapas de peligros naturales (inundación, deslizamientos, aludes) son cantonales y no se consultan aquí: revisa el geoportal del cantón.</p>
 <h2>Patrimonio (BAK, BABS)</h2><p>${intel.isos ? `Sitio ISOS a menos de 500 m: <b>${esc(intel.isos.name)}</b> (n.º ${esc(intel.isos.nr)}). ` : ''}${intel.heritage?.length ? `Bienes culturales (KGS) junto al punto: ${intel.heritage.map((h) => `${esc(h.name)}${h.category ? ` [${esc(h.category)}]` : ''}`).join(', ')}.` : ''}${!intel.isos && !intel.heritage?.length ? 'Sin sitios ISOS ni bienes culturales KGS registrados junto al punto.' : ''}</p>
 <h2>Solar (BFE)</h2><p>${intel.solar
       ? `Techo: aptitud <b>${esc(intel.solar.klasseText)}</b> · ${intel.solar.areaM2?.toFixed(0)} m² · ${Math.round(intel.solar.yearlyKWh ?? 0).toLocaleString('es-CH')} kWh/año estimados`
@@ -710,7 +728,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
   // terrain-follow activo, el plan se muestra al instante con altura fija y
   // las alturas por waypoint llegan cuando responde el perfil oficial.
   async function updatePlan(ring, params) {
-    const p = { altitude: 70, frontOverlap: 0.8, sideOverlap: 0.7, speed: 5, terrain: false, ...params }
+    const p = { altitude: 70, frontOverlap: 0.8, sideOverlap: 0.7, speed: 5, terrain: false, cross: false, ...params }
     const result = planGrid(ring, p)
     setPlan({ ring, params: p, result })
     mapRef.current?.drawFlightPlan(ring, result.waypoints)
@@ -1179,6 +1197,13 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                   ))}
                 </div>
               )}
+              {orthoYear != null && (
+                <div className="row small" data-testid="swipe-row">
+                  <span>◀ {orthoYear} | {t('hoy')} ▶</span>
+                  <input type="range" min="0" max="1" step="0.01" value={swipe} data-testid="swipe"
+                    onChange={(e) => { setSwipe(+e.target.value); mapRef.current?.setSwipe(+e.target.value) }} />
+                </div>
+              )}
               <p className="hint">{t('Vuelos fotográficos oficiales de swisstopo en este punto, desde 1926: ve cómo cambiaron la parcela, el tejado o la obra.')}</p>
             </section>
 
@@ -1300,6 +1325,16 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                       onChange={(e) => updatePlan(plan.ring, { ...plan.params, terrain: e.target.checked })}
                     />
                     <span>{t('⛰️ Seguir el terreno (GSD constante)')}</span>
+                  </label>
+                </div>
+                <div className="row small">
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox" data-testid="cross"
+                      checked={!!plan.params.cross}
+                      onChange={(e) => updatePlan(plan.ring, { ...plan.params, cross: e.target.checked })}
+                    />
+                    <span>{t('#️⃣ Doble rejilla (tejados inclinados, 3D)')}</span>
                   </label>
                 </div>
                 {plan.result.terrain && (
@@ -1941,6 +1976,14 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               <div className="intel-row">
                 ☀️ Techo: {intel.solar.klasseText} · {intel.solar.areaM2?.toFixed(0)} m² ·{' '}
                 {Math.round(intel.solar.yearlyKWh ?? 0).toLocaleString('es-CH')} kWh/año
+              </div>
+            )}
+            {intel.hazard && (
+              <div className="intel-row">
+                <span className={intel.hazard.rank <= 1 ? 'intel-no' : intel.hazard.rank === 4 ? 'intel-ok' : ''}>
+                  ⚠️ {t('Peligros naturales (mapa cantonal)')}: <b>{t(HAZARD_LABEL[intel.hazard.level])}</b>
+                  {Object.entries(intel.hazard.processes).filter(([, v]) => v).map(([k]) => ` · ${t(HAZARD_PROC[k])}`).join('')}
+                </span>
               </div>
             )}
             {(intel.soilClass || intel.radonPct != null || intel.geology) && (
