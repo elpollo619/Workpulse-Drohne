@@ -358,6 +358,27 @@ export async function fetchHazardAt(lng, lat) {
   }
 }
 
+/**
+ * Identify de geo.admin.ch sobre un recuadro WGS84 (todo lo que lo toca).
+ * @returns {Promise<Array>} resultados (vacío si falla o fuera de Suiza)
+ */
+export async function identifyEnvelope(bounds, layer) {
+  if (!isInSwitzerland(bounds.west, bounds.south)) return []
+  const a = wgs84ToLV95(bounds.west, bounds.south)
+  const b = wgs84ToLV95(bounds.east, bounds.north)
+  const env = `${a.e.toFixed(0)},${a.n.toFixed(0)},${b.e.toFixed(0)},${b.n.toFixed(0)}`
+  const url = 'https://api3.geo.admin.ch/rest/services/api/MapServer/identify' +
+    `?geometry=${env}&geometryType=esriGeometryEnvelope&layers=all:${layer}&tolerance=0&sr=2056` +
+    `&mapExtent=${env}&imageDisplay=100,100,96&returnGeometry=false`
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) })
+    if (!res.ok) return []
+    return (await res.json()).results ?? []
+  } catch {
+    return []
+  }
+}
+
 const REFRAME = 'https://geodesy.geo.admin.ch/reframe'
 
 /**

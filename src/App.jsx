@@ -25,6 +25,7 @@ import { fmtDistance, fmtArea, fmtVolume, lineLengthMeters, polygonMetrics } fro
 import { computeVolume, computeVolumeDiff, computeCutFill } from './lib/raster.js'
 import { planGrid, planOrbit, planFacadeScan, applyTerrainFollow, downloadMissionKMZ } from './lib/mission.js'
 import { buildHouseDXF } from './lib/house3d.js'
+import { clearanceAlongPath, pathBounds, safetyVerdict, MIN_CLEARANCE_M } from './lib/safety.js'
 import { analyzeBitmap, analyzeTrack, flagBlurry } from './lib/quality.js'
 import { parseFlightLog, fmtDuration, exportLogbookCSV } from './lib/logbook.js'
 import { t, useLang, setLang, getLang } from './lib/i18n.js'
@@ -34,7 +35,7 @@ import { fetchNearestLive } from './lib/meteoswiss.js'
 import { fetchSwissTerrainDSM } from './lib/terrain.js'
 import {
   fetchSwissHeight, fetchSwissProfile, fetchSwissHeightGrid, fetchSolarRoof,
-  fetchTerrainIntel, fetchBuildingInfo, fetchParcelAt, searchSwissLocations, wgs84ToLV95, isInSwitzerland, fetchOrthoYears,
+  fetchTerrainIntel, fetchBuildingInfo, fetchParcelAt, searchSwissLocations, wgs84ToLV95, isInSwitzerland, fetchOrthoYears, identifyEnvelope,
 } from './lib/swiss.js'
 import { openSitePlanPDF } from './lib/siteplan.js'
 import { fetchOerebExtract } from './lib/oereb.js'
@@ -89,6 +90,21 @@ const HAZARD_LABEL = {
 }
 const HAZARD_PROC = { wasser: 'agua / inundación', rutschung: 'deslizamiento', sturz: 'caída de rocas', lawine: 'aludes' }
 
+// Textos de la comprobación de seguridad (clave → frase con parámetros).
+const SAFETY_TEXT = {
+  collision: 'La ruta CHOCA con un obstáculo: el dron pasa {m} m por debajo de su punto más alto ({n} zonas marcadas en rojo en el mapa). Sube la altura o cambia la zona.',
+  lowClearance: 'Margen escaso: solo {m} m sobre el obstáculo más cercano ({n} zonas marcadas). Se recomiendan al menos 5 m.',
+  clearanceOk: 'La ruta pasa con {m} m de margen mínimo sobre edificios y árboles.',
+  rth: 'Altura de regreso a casa (RTH) recomendada: {m} m. Configúrala en DJI Fly antes de despegar.',
+  noSurface: 'No se pudo comprobar la altura de los obstáculos (zona demasiado grande o sin conexión). Reduce la zona o revísalo a ojo.',
+  water: 'Agua en la zona de vuelo: {names}. Sobre el agua los sensores inferiores fallan: no bajes de 3 m, despega y aterriza lejos de la orilla y no dejes que el regreso a casa cruce el agua con poca batería.',
+  power: 'Líneas eléctricas de alta tensión en la zona ({n}). Los cables no se ven en el modelo ni los detecta bien el dron.',
+  airObstacles: 'Obstáculos aeronáuticos registrados en la zona ({n}): grúas, antenas, cables o mástiles.',
+  battery: 'El vuelo dura unos {min} min: demasiado para una batería con reserva. Divide la zona.',
+  gusts: 'Rachas medidas ahora de {v} m/s en la estación más cercana: riesgo de deriva y de no poder volver contra el viento.',
+  far: 'El punto más lejano está a {m} m del despegue: a esa distancia un dron tan pequeño se pierde de vista con facilidad.',
+}
+
 const BASE_MODES = [
   { id: 'min', label: 'Cota mínima' },
   { id: 'mean', label: 'Cota media' },
@@ -129,6 +145,8 @@ export default function App() {
   const [plan, setPlan] = useState(null) // { ring, params, result }
   const [orbit, setOrbit] = useState(null) // { center, params, result }
   const [fscan, setFscan] = useState(null) // barrido de fachada { a, b, params, result }
+  const [safety, setSafety] = useState(null) // comprobación de seguridad de la ruta
+  const [safetyBusy, setSafetyBusy] = useState(false)
   const [qa, setQa] = useState(null) // control de calidad del vuelo
   const [weather, setWeather] = useState(null) // condiciones de vuelo
   const [weatherBusy, setWeatherBusy] = useState(false)
@@ -809,6 +827,47 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     mapRef.current?.drawOrbit(center, p.radius, result.waypoints)
   }
 
+  // 🛡️ Comprobación de seguridad de la ruta activa (plan, órbita o fachada).
+  async function runSafetyCheck() {
+    const m = plan ? { wps: plan.result.waypoints, alt: plan.params.altitude, dur: plan.result.durationMin }
+      : orbit ? { wps: orbit.result.waypoints, alt: orbit.result.maxAlt, dur: orbit.result.durationMin }
+      : fscan ? { wps: fscan.result.waypoints, alt: fscan.result.maxAlt, dur: fscan.result.durationMin } : null
+    if (!m || !m.wps.length) return
+    const first = { lng: m.wps[0].lng ?? m.wps[0][0], lat: m.wps[0].lat ?? m.wps[0][1] }
+    if (!isInSwitzerland(first.lng, first.lat)) return setStatus(t('⚠️ La comprobación usa datos oficiales suizos: la ruta debe estar en Suiza.'))
+    setSafetyBusy(true)
+    setSafety(null)
+    mapRef.current?.showRisk(null)
+    try {
+      const b = pathBounds(m.wps, 40)
+      setStatus(t('🛡️ Descargando el modelo de superficie oficial de la ruta…'))
+      const [surface, takeoffZ, water, power, air, live] = await Promise.all([
+        fetchSwissTerrainDSM(b, () => {}, 'surface').catch(() => null),
+        fetchSwissHeight(first.lng, first.lat),
+        identifyEnvelope(b, 'ch.swisstopo.swisstlm3d-gewaessernetz'),
+        identifyEnvelope(b, 'ch.bfe.elektrische-anlagen_ueber_36'),
+        identifyEnvelope(b, 'ch.bazl.luftfahrthindernis'),
+        fetchNearestLive(first.lng, first.lat).catch(() => null),
+      ])
+      const clearance = surface && takeoffZ != null ? clearanceAlongPath(surface, m.wps, takeoffZ, { defaultAlt: m.alt }) : null
+      const kx = 111320 * Math.cos((first.lat * Math.PI) / 180)
+      const maxDistM = Math.max(...m.wps.map((w) => Math.hypot(((w.lng ?? w[0]) - first.lng) * kx, ((w.lat ?? w[1]) - first.lat) * 110540)))
+      const verdict = safetyVerdict({
+        clearance, water: water.map((w) => w.attributes?.name).filter(Boolean), powerLines: power.length, obstacles: air.length,
+        durationMin: m.dur, gustMS: live?.data?.gustMS ?? null, maxDistM,
+      })
+      setSafety({ ...verdict, clearance, year: surface?.year ?? null })
+      mapRef.current?.showRisk(clearance?.risky ?? [])
+      setStatus(null)
+    } catch (err) {
+      setStatus(`⚠️ ${err.message}`)
+    } finally {
+      setSafetyBusy(false)
+    }
+  }
+  // La comprobación deja de valer en cuanto cambia la ruta.
+  useEffect(() => { setSafety(null); mapRef.current?.showRisk(null) }, [plan, orbit, fscan])
+
   // 🧱 Barrido vertical de una fachada.
   function updateFscan(a, b, params) {
     const p = { distance: 8, heightM: 8, flip: false, speed: 1.5, ...params }
@@ -1458,6 +1517,35 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                 </button>
                 <p className="hint">
                   {t('Instálala en el mando sustituyendo el archivo de una misión creada en DJI Fly. ⚠️ Formato reconstruido a partir de archivos reales de DJI Fly, aún SIN validar en nuestro Mini 4 Pro: haz primero la «prueba 0» (docs/FIELD_TESTS.md) en campo abierto, a baja altura y con el dedo en el botón de pausa. Con «recto con parada», no vuelvas a guardar la misión en el mando: DJI Fly puede desordenar los puntos.')}
+                </p>
+              </section>
+            )}
+
+            {(plan || orbit || fscan) && (
+              <section className="block" data-testid="safety">
+                <label className="block-label">{t('🛡️ Seguridad de la ruta')}</label>
+                <button onClick={runSafetyCheck} disabled={safetyBusy} data-testid="btn-safety">
+                  {safetyBusy ? t('Consultando…') : t('🛡️ Comprobar obstáculos, agua y retorno')}
+                </button>
+                {safety && (
+                  <div className={`weather-card weather-${safety.level}`} data-testid="safety-card">
+                    <div className="weather-head">
+                      {safety.level === 'ok' && t('✅ Sin riesgos detectados en los datos oficiales')}
+                      {safety.level === 'warn' && t('⚠️ Revisa estos puntos antes de volar')}
+                      {safety.level === 'no' && t('❌ No vueles esta ruta tal cual')}
+                    </div>
+                    <ul className="weather-reasons">
+                      {safety.items.map((it, i) => (
+                        <li key={i}>{{ ok: '✅', warn: '⚠️', no: '❌', info: 'ℹ️' }[it.level]} {t(SAFETY_TEXT[it.key], it.params)}</li>
+                      ))}
+                    </ul>
+                    <p className="hint">
+                      {t('Comparado con el LiDAR oficial de swisstopo')}{safety.year ? ` (${safety.year})` : ''}. {t('No ve cables finos, grúas ni árboles crecidos desde entonces, y supone que despegas junto al primer punto. Mantén siempre el dron a la vista.')}
+                    </p>
+                  </div>
+                )}
+                <p className="hint">
+                  {t('Compara la altura del dron en cada metro de la ruta con edificios y árboles reales, busca agua y líneas eléctricas en la zona y te dice a qué altura configurar el regreso a casa (RTH) en DJI Fly.')}
                 </p>
               </section>
             )}

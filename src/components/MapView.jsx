@@ -42,6 +42,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
   const slopeRef = useRef(null) // overlay del mapa de pendientes
   const contourRef = useRef(null) // curvas de nivel
   const histRef = useRef(null) // ortofoto histórica
+  const riskRef = useRef(null) // puntos de riesgo de la ruta
   const trackLayerRef = useRef(null) // traza del vuelo (libro de vuelos)
   const solarLayerRef = useRef(null) // techo del informe solar
   const coverageLayerRef = useRef(null) // fotos del vuelo (cobertura)
@@ -316,6 +317,18 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus, onDSMChang
       canvas.getContext('2d').putImageData(new ImageData(g.rgba, g.gw, g.gh), 0, 0)
       shadowRef.current = L.imageOverlay(canvas.toDataURL(), g.bounds, { opacity: 0.9, interactive: false }).addTo(map)
       return { shadowFrac: g.shadowFrac, sunUp: g.sunUp }
+    },
+    /** Marca en rojo los puntos de la ruta con poco margen sobre obstáculos (null = quitar). */
+    showRisk(points) {
+      const map = mapRef.current
+      if (riskRef.current) { map.removeLayer(riskRef.current); riskRef.current = null }
+      if (!points?.length) return
+      const g = L.featureGroup()
+      for (const p of points) {
+        L.circleMarker([p.lat, p.lng], { radius: 7, color: '#fff', weight: 2, fillColor: p.clearanceM < 0 ? '#dc2626' : '#f59e0b', fillOpacity: 0.95 })
+          .bindTooltip(`${p.clearanceM.toFixed(1)} m`, { direction: 'top' }).addTo(g)
+      }
+      riskRef.current = g.addTo(map)
     },
     /** Muestra la ortofoto oficial de un año (o la quita con null). */
     setOrthoYear(year) {

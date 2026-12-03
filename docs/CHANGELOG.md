@@ -1,5 +1,15 @@
 # Registro de cambios
 
+## 0.7.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+- **Seguridad de la ruta** (🛫 Vuelo, con cualquier plan, órbita o barrido): compara la altura del dron en cada
+  metro de la ruta con el modelo de superficie oficial (edificios y árboles), marca en el mapa los puntos con menos
+  de 5 m de margen, recomienda la altura de regreso a casa (RTH), avisa de agua, líneas de alta tensión y obstáculos
+  aeronáuticos en la zona, de rachas medidas, de duración excesiva y de distancia al despegue.
+- Límites: el LiDAR tiene unos años; no ve cables finos, grúas ni obras nuevas; supone que se despega junto al primer
+  punto; la red de aguas incluye arroyos canalizados bajo tierra (puede avisar de agua que no se ve). No sustituye
+  mantener el dron a la vista.
+
 ## 0.6.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 - **Barrido de fachada**: nuevo tipo de vuelo. Trazas la línea del muro y el dron lo recorre en franjas, de frente,
