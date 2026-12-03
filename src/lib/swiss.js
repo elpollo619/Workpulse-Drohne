@@ -237,7 +237,7 @@ export async function fetchBuildingInfo(lng, lat) {
  * y paisajes protegidos de importancia nacional (BLN).
  */
 export async function fetchTerrainIntel(lng, lat) {
-  const [height, bazl, bauzone, solar, wrz, bln, building, soil, radon, geo, isos, kgs] = await Promise.all([
+  const [height, bazl, bauzone, solar, wrz, bln, building, soil, radon, geo, isos, kgs, hazard] = await Promise.all([
     fetchSwissHeight(lng, lat),
     identifyAt(lng, lat, 'ch.bazl.einschraenkungen-drohnen', 0),
     identifyAt(lng, lat, 'ch.are.bauzonen', 5),
@@ -252,6 +252,7 @@ export async function fetchTerrainIntel(lng, lat) {
     identifyAt(lng, lat, 'ch.bak.bundesinventar-schuetzenswerte-ortsbilder', 25),
     // Bienes culturales (KGS) a menos de ~60 m.
     identifyAt(lng, lat, 'ch.babs.kulturgueter', 3),
+    fetchHazardAt(lng, lat),
   ])
   const { e, n } = wgs84ToLV95(lng, lat)
   return {
@@ -283,6 +284,7 @@ export async function fetchTerrainIntel(lng, lat) {
         }
       : null,
     solar,
+    hazard, // mapa de peligros naturales cantonal (null si el cantón no lo publica)
     // Clase de terreno de cimentación sísmica (SIA 261), p.ej. "E".
     soilClass: soil[0]?.attributes?.bgk ?? null,
     // Probabilidad (%) de superar el valor de referencia de radón.
@@ -293,6 +295,66 @@ export async function fetchTerrainIntel(lng, lat) {
     // Sitio del inventario federal ISOS en un radio de ~500 m (no es el perímetro exacto).
     isos: isos[0] ? { name: isos[0].attributes?.name ?? null, nr: isos[0].attributes?.nummer ?? null, url: isos[0].attributes?.url ?? null } : null,
     heritage: kgs.slice(0, 4).map((k) => ({ name: k.attributes?.beschreibung ?? k.attributes?.label ?? 'KGS', category: k.attributes?.kgs_kategorie ?? null })),
+  }
+}
+
+/** Niveles del mapa de peligros, de peor a mejor. */
+export const HAZARD_LEVELS = ['erheblich', 'mittel', 'gering', 'restgefaehrdung', 'nicht_gefaehrdet']
+
+/** Punto en polígono GeoJSON (Polygon o MultiPolygon, con huecos), en las unidades de sus coordenadas. */
+export function pointInGeoJSON(geom, x, y) {
+  const inRing = (ring) => {
+    let inside = false
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i]
+      const [xj, yj] = ring[j]
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+    }
+    return inside
+  }
+  const inPoly = (rings) => rings.length > 0 && inRing(rings[0]) && !rings.slice(1).some(inRing)
+  if (geom?.type === 'Polygon') return inPoly(geom.coordinates)
+  if (geom?.type === 'MultiPolygon') return geom.coordinates.some(inPoly)
+  return false
+}
+
+/** De las zonas que contienen el punto, la de mayor peligro. */
+export function worstHazard(features, e, n) {
+  let best = null
+  for (const f of features ?? []) {
+    if (!pointInGeoJSON(f.geometry, e, n)) continue
+    const level = f.properties?.maximale_gefahrenstufe
+    const rank = HAZARD_LEVELS.indexOf(level)
+    if (rank < 0) continue
+    if (!best || rank < best.rank) {
+      const p = f.properties
+      best = {
+        rank, level, canton: p.kanton ?? null, complete: p.beurteilung_vollstaendig ?? null,
+        processes: { wasser: p.wasser || null, rutschung: p.rutschung || null, sturz: p.sturz || null, lawine: p.lawine || null },
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * Mapa de peligros naturales (cantonal, vía geodienste.ch WFS): nivel sinóptico
+ * en un punto. Verificado para el cantón de Berna; otros cantones pueden no
+ * publicar el dato sin registro (entonces devuelve null).
+ */
+export async function fetchHazardAt(lng, lat) {
+  if (!isInSwitzerland(lng, lat)) return null
+  const { e, n } = wgs84ToLV95(lng, lat)
+  const url = 'https://geodienste.ch/db/gefahrenkarten_v1_3_0/deu?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature' +
+    '&TYPENAMES=ms:synoptisches_gefahrengebiet&OUTPUTFORMAT=geojson&SRSNAME=EPSG:2056&COUNT=40' +
+    `&BBOX=${(e - 2).toFixed(1)},${(n - 2).toFixed(1)},${(e + 2).toFixed(1)},${(n + 2).toFixed(1)},urn:ogc:def:crs:EPSG::2056`
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(12000) })
+    if (!res.ok) return null
+    const data = await res.json()
+    return worstHazard(data.features, e, n)
+  } catch {
+    return null
   }
 }
 

@@ -3,7 +3,7 @@
 ## Cómo ejecutarlas
 
 ```bash
-npm test          # 43 pruebas unitarias (node:test, sin dependencias extra)
+npm test          # 45 pruebas unitarias (node:test, sin dependencias extra)
 npm run build     # compilación de producción
 ```
 

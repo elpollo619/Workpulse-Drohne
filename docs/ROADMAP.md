@@ -25,13 +25,13 @@ de exactitud y de seguridad · documentación completa en `docs/`.
 | 1 | ✅ *Hecho en v0.3 para el modelo (DSM)*. Pendiente: proyectos e imágenes de inspección en IndexedDB, con migración | Fin del límite de 5 MB; el DSM sobrevive a recargar | Medio | — |
 | 2 | ✅ *Hecho en v0.3 para la cota (Z)*. Pendiente: X/Y marcando las dianas sobre la ortofoto | Poder afirmar una exactitud con números | Bajo | Vuelo con dianas |
 | 3 | ✅ *Hecho en v0.3 (ZIP único con LEEME)*. Paquetes de exportación «Archicad» y «Vectorworks» (XYZ con color, DXF, STL, LEEME con el desplazamiento LV95) | Importación directa en tu CAD | Bajo | — |
-| 4 | Comparación de dos fechas con deslizador + línea de tiempo del proyecto | Seguimiento de obra para el cliente | Medio | `react-compare-slider` |
+| 4 | ✅ *Cortina para ortofotos históricas hecha en v0.4*. Pendiente: comparar dos vuelos propios y línea de tiempo del proyecto | Seguimiento de obra para el cliente | Medio | `react-compare-slider` |
 | 5 | Cubierta plana: zonas sin caída y cuencas de desagüe sobre el DSM | Impermeabilización | Medio | DSM propio de buena resolución |
-| 6 | Misión «cubierta completa» (nadir + oblicuas) y doble rejilla | Mejores modelos de tejado | Bajo | Prueba 0 |
-| 7 | Mapas de peligros del cantón de Berna (geodienste WFS) y Bauinventar | Dossier del sitio | Bajo | — |
+| 6 | ✅ *Doble rejilla hecha en v0.4*. Pendiente: misión «cubierta completa» (nadir + oblicuas) | Mejores modelos de tejado | Bajo | Prueba 0 |
+| 7 | ✅ *Mapa de peligros hecho en v0.4*. Pendiente: Bauinventar de Berna | Dossier del sitio | Bajo | — |
 | 8 | Perfiles de procesado ODM para el Mini 4 Pro (rolling shutter, calidad) | Mejores resultados sin tocar opciones | Bajo | Servidor ODM en marcha |
 | 9 | Formularios propios en lugar de `prompt()` y dividir `App.jsx` | Mantenibilidad y uso en tableta | Medio | — |
-| 10 | ✅ *Precaché hecho en v0.3*. Pendiente: aviso de nueva versión | Uso sin conexión real en obra | Bajo | — |
+| 10 | ✅ Precaché (v0.3) y aviso de nueva versión (v0.4) | Uso sin conexión real en obra | Bajo | — |
 
 ## Después (P2)
 

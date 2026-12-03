@@ -11,6 +11,8 @@ import { DE } from '../src/lib/i18n.js'
 import { findRealEstate, CANTON_ENDPOINTS } from '../src/lib/oereb.js'
 import { pickNewestAssets, SWISS_RASTERS, mosaicTiles } from '../src/lib/terrain.js'
 import { MINI4PRO, MAX_WAYPOINTS, planGrid } from '../src/lib/mission.js'
+import { pointInGeoJSON, worstHazard } from '../src/lib/swiss.js'
+import { wgs84ToLV95 } from '../src/lib/swiss.js'
 import { ringM, near } from './helpers.mjs'
 
 test('escapado HTML y filtro de imágenes', () => {
@@ -134,4 +136,38 @@ test('modelos oficiales: edición más reciente por teja y asset correcto por pr
   const tile = { values: [Array.from({ length: 2000 }, () => new Float32Array(2000).fill(555))], xmin: 2600000, xmax: 2601000, ymin: 1199000, ymax: 1200000, pixelWidth: 0.5, pixelHeight: 0.5, noDataValue: -9999 }
   const m = mosaicTiles([tile], { e0: 2600100, n0: 1199100, e1: 2600110, n1: 1199105 }, 0.5)
   assert.deepEqual([m.width, m.height, m.pixelWidth, m.values[0][0][0]], [20, 10, 0.5, 555])
+})
+
+test('doble rejilla: segunda pasada perpendicular con las mismas separaciones', () => {
+  const ring = ringM([[0, 0], [120, 0], [120, 90], [0, 90]])
+  const one = planGrid(ring, { altitude: 50 })
+  const two = planGrid(ring, { altitude: 50, cross: true })
+  assert.ok(two.photoCount > one.photoCount * 1.7 && two.lines > one.lines)
+  assert.deepEqual(two.waypoints.slice(0, one.photoCount), one.waypoints)
+  // En la segunda pasada los puntos consecutivos de una línea comparten E (líneas norte-sur).
+  const a = wgs84ToLV95(...two.waypoints[one.photoCount])
+  const b = wgs84ToLV95(...two.waypoints[one.photoCount + 1])
+  const step = Math.abs(a.n - b.n)
+  assert.ok(Math.abs(a.e - b.e) < 0.05, `E ${a.e - b.e}`)
+  assert.ok(step <= one.photoSpacingM + 0.01 && step > one.photoSpacingM * 0.7, `paso ${step} vs ${one.photoSpacingM}`)
+  assert.ok(two.distanceM > one.distanceM * 1.5 && two.distanceM < one.distanceM * 2.6, `${two.distanceM} vs ${one.distanceM}`)
+})
+
+test('mapa de peligros: punto en polígono con huecos y elección del peor nivel', () => {
+  const sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+  const withHole = { type: 'Polygon', coordinates: [sq(0, 0, 10, 10), sq(4, 4, 6, 6)] }
+  assert.equal(pointInGeoJSON(withHole, 2, 2), true)
+  assert.equal(pointInGeoJSON(withHole, 5, 5), false)
+  assert.equal(pointInGeoJSON({ type: 'MultiPolygon', coordinates: [[sq(20, 20, 30, 30)], [sq(0, 0, 1, 1)]] }, 25, 25), true)
+  const f = (level, geom, extra = {}) => ({ properties: { maximale_gefahrenstufe: level, kanton: 'BE', wasser: '', ...extra }, geometry: geom })
+  const feats = [
+    f('nicht_gefaehrdet', { type: 'Polygon', coordinates: [sq(0, 0, 100, 100)] }),
+    f('mittel', { type: 'Polygon', coordinates: [sq(10, 10, 20, 20)] }, { wasser: 'mittel' }),
+    f('erheblich', { type: 'Polygon', coordinates: [sq(50, 50, 60, 60)] }),
+  ]
+  assert.equal(worstHazard(feats, 15, 15).level, 'mittel')
+  assert.equal(worstHazard(feats, 15, 15).processes.wasser, 'mittel')
+  assert.equal(worstHazard(feats, 80, 80).level, 'nicht_gefaehrdet')
+  assert.equal(worstHazard(feats, 55, 55).rank, 0)
+  assert.equal(worstHazard(feats, 500, 500), null)
 })
