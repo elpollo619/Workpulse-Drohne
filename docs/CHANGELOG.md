@@ -1,5 +1,12 @@
 # Registro de cambios
 
+## 0.9.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+- **Inicio en tres pasos**: 1 · Medir una casa (se escribe la dirección y la app busca, vuela al sitio y saca las
+  medidas oficiales sin más clics), 2 · Volar para comprobar (crea el vuelo de control sobre la casa medida; sin
+  casa, abre el plan de vuelo con un aviso), 3 · Ver el resultado (procesar o cargar el modelo y medir).
+- Las 17 tareas anteriores no se eliminan: quedan plegadas bajo «Todas las herramientas» (se recuerda si se abre).
+
 ## 0.8.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
 
 - **Casa automática** (📐 Medir y pantalla de inicio): se toca un edificio y la app lee su huella en la medición

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { t, useLang } from '../lib/i18n.js'
 
 // 🏠 Pantalla de inicio por tareas: en vez de buscar la herramienta, eliges
@@ -38,8 +39,13 @@ export const TASK_GROUPS = [
   },
 ]
 
-export default function Launcher({ projectName, onPick, onClose, onManual, onTour }) {
+const TASK_COUNT = TASK_GROUPS.reduce((n, g) => n + g.tasks.length, 0)
+
+export default function Launcher({ projectName, onPick, onMeasureAddress, houseReady, onClose, onManual, onTour }) {
   useLang()
+  const [address, setAddress] = useState('')
+  const [more, setMore] = useState(() => { try { return localStorage.getItem('workpulse.home.more') === '1' } catch { return false } })
+  const toggleMore = () => setMore((m) => { try { localStorage.setItem('workpulse.home.more', m ? '0' : '1') } catch { /* sin almacenamiento */ } return !m })
   return (
     <div className="home-overlay" data-testid="home" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="home">
@@ -65,10 +71,32 @@ export default function Launcher({ projectName, onPick, onClose, onManual, onTou
           </svg>
           <div>
             <h1>{t('¿Qué quieres hacer?')}</h1>
-            <p>{t('Proyecto')}: <b>{projectName}</b> · {t('Elige una tarea y te llevo a la herramienta. También puedes pulsar Ctrl+K y escribirlo.')}</p>
+            <p>{t('Proyecto')}: <b>{projectName}</b> · {t('Tres pasos: medir la casa con datos oficiales, volar para comprobar y ver el resultado.')}</p>
           </div>
         </div>
-        <div className="home-grid">
+        <div className="home-steps" data-testid="home-steps">
+          <form className="home-step" style={{ '--g': '#34d399' }} onSubmit={(e) => { e.preventDefault(); if (address.trim()) onMeasureAddress(address.trim()); else onPick('autobuild') }}>
+            <span className="home-num">1</span>
+            <b>{t('Medir una casa')}</b>
+            <small>{t('Escribe la dirección: lados, superficie, parcela y alturas con datos oficiales. Sin medir ni volar.')}</small>
+            <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t('Calle, número y localidad')} data-testid="home-address" />
+            <button type="submit" className="home-do" data-testid="home-measure">{t('Medir')} →</button>
+          </form>
+          <div className="home-step" style={{ '--g': '#a78bfa' }}>
+            <span className="home-num">2</span>
+            <b>{t('Volar para comprobar')}</b>
+            <small>{houseReady ? t('Crea el vuelo del dron sobre la casa medida: rejilla, fotos y tiempo.') : t('Después de medir la casa, crea aquí el vuelo del dron sobre ella. También puedes dibujar la zona tú.')}</small>
+            <button className="home-do" data-testid="home-fly" onClick={() => onPick('control')}>{t('Preparar el vuelo')} →</button>
+          </div>
+          <div className="home-step" style={{ '--g': '#fbbf24' }}>
+            <span className="home-num">3</span>
+            <b>{t('Ver el resultado')}</b>
+            <small>{t('Convierte las fotos en modelo o carga el resultado, y mide en pantalla.')}</small>
+            <button className="home-do" data-testid="home-result" onClick={() => onPick('process')}>{t('Abrir el resultado')} →</button>
+          </div>
+        </div>
+        <button className="home-more" data-testid="home-more" onClick={toggleMore}>{more ? '▾' : '▸'} {t('Todas las herramientas')} ({TASK_COUNT})</button>
+        {more && <div className="home-grid">
           {TASK_GROUPS.map((g) => (
             <section key={g.title} style={{ '--g': g.color }}>
               <h2>{t(g.title)}</h2>
@@ -83,7 +111,7 @@ export default function Launcher({ projectName, onPick, onClose, onManual, onTou
               ))}
             </section>
           ))}
-        </div>
+        </div>}
         <div className="home-foot">
           <button className="mini" onClick={onManual}>{t('📖 Manual')}</button>
           <button className="mini" onClick={onTour}>{t('🎓 Tour guiado')}</button>

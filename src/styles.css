@@ -1083,3 +1083,29 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
   font-weight: 700; font-size: 11px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 .leaflet-tooltip.side-label::before { display: none; }
+
+/* Inicio en tres pasos */
+.home-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 20px; }
+.home-step {
+  position: relative; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 20px 18px 18px;
+  border: 1px solid var(--line, rgba(120, 120, 160, 0.25)); border-top: 5px solid var(--g); border-radius: 20px;
+  background: var(--panel, #fff); text-align: left;
+}
+.home-step > b { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; padding-right: 44px; }
+.home-step > small { color: var(--muted); font-size: 13px; line-height: 1.45; flex: 1; }
+.home-step input { width: 100%; padding: 11px 12px; border-radius: 12px; font-size: 14px; }
+.home-num {
+  position: absolute; top: 14px; right: 16px; width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 800; font-size: 16px; color: #1d1b4b; background: var(--g);
+}
+.home-do {
+  border: 0; border-radius: 12px; padding: 12px 14px; font-size: 15px; font-weight: 700; cursor: pointer;
+  color: #fff !important; background: linear-gradient(120deg, #5b5bf0, #7a5cf5);
+}
+.home-do:hover { filter: brightness(1.08); }
+.home-more {
+  margin-top: 16px; border: 0; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700;
+  cursor: pointer; padding: 6px 2px;
+}
+.home-more:hover { color: var(--text, inherit); }
+@media (max-width: 760px) { .home-steps { grid-template-columns: 1fr; } }
