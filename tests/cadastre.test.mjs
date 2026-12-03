@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { footprintMetrics, expandBox, buildingHeights, pointInRing, pickBuilding } from '../src/lib/cadastre.js'
+import { footprintMetrics, expandBox, buildingHeights, pointInRing, pickBuilding, splitHeightLevels } from '../src/lib/cadastre.js'
 import { near } from './helpers.mjs'
 
 // Casa en L: 20 × 10 m con un saliente de 5 × 4 m, girada 30° respecto al norte.
@@ -57,4 +57,20 @@ test('elige el edificio tocado o el más cercano, nunca otra cosa', () => {
   assert.equal(pickBuilding(feats, 5, 5).props.GWR_EGID, '1')
   assert.equal(pickBuilding(feats, 17, 5).props.GWR_EGID, '2') // fuera de ambos: el más cercano
   assert.equal(pickBuilding(feats, 5, 40), null) // jardín lejos de todo
+})
+
+test('dos cuerpos: casa de 9 m con anexo de 4 m se separan; un tejado solo, no', () => {
+  // Casa 10 × 10 a 8–9 m y anexo 5 × 10 a 4 m, terreno llano.
+  const ring = [[0, 0], [0, 10], [15, 10], [15, 0]]
+  const roof = (x) => (x < 10 ? 8 + (1 - Math.abs(x - 5) / 5) : 4)
+  const h = buildingHeights(ring, (x) => 500 + roof(x), () => 500)
+  assert.ok(h.parts, 'detecta dos cuerpos')
+  assert.ok(near(h.parts.low.heightM, 4, 1e-6))
+  assert.ok(near(h.parts.low.areaM2, 50, 6) && near(h.parts.main.areaM2, 100, 6))
+  assert.ok(h.parts.main.ridgeM > 8.8 && h.parts.main.ridgeM <= 9)
+  assert.ok(h.parts.main.roofLowM >= 8 && h.parts.main.roofLowM < 8.3)
+  // Un tejado a dos aguas empinado (6–11 m) es un solo cuerpo.
+  const one = buildingHeights(ring, (x) => 506 + 5 * (1 - Math.abs(x - 7.5) / 7.5), () => 500)
+  assert.equal(one.parts, null)
+  assert.equal(splitHeightLevels([1, 2, 3]), null)
 })

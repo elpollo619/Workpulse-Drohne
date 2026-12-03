@@ -171,3 +171,12 @@ test('mapa de peligros: punto en polígono con huecos y elección del peor nivel
   assert.equal(worstHazard(feats, 55, 55).rank, 0)
   assert.equal(worstHazard(feats, 500, 500), null)
 })
+
+test('XMP en bruto de una foto para diagnóstico', async () => {
+  const { extractXMP } = await import('../src/lib/exif.js')
+  const enc = (t) => new TextEncoder().encode(t).buffer
+  const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description drone-dji:GimbalPitchDegree="-90.00"/></x:xmpmeta>'
+  assert.equal(extractXMP(enc('JUNK' + xmp + 'MORE')), xmp)
+  assert.equal(extractXMP(enc('sin nada')), null)
+  assert.ok(extractXMP(enc('<x:xmpmeta ' + 'a'.repeat(9000) + '</x:xmpmeta>'), 100).endsWith('(recortado)'))
+})

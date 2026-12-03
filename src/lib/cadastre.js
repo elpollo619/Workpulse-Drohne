@@ -86,6 +86,30 @@ export function expandBox(ringIn, marginM) {
   return [P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)]
 }
 
+/**
+ * Separa las alturas (ya ordenadas) en dos cuerpos si el edificio los tiene:
+ * umbral de Otsu; solo se acepta si la parte baja es claramente más baja
+ * (≥ 3 m de diferencia y < 60 % de la alta) y cada parte ocupa ≥ 12 %.
+ * @returns {null|{cut:number, low:number[], high:number[]}}
+ */
+export function splitHeightLevels(sorted) {
+  const n = sorted.length
+  if (n < 40) return null
+  const total = sorted.reduce((a, b) => a + b, 0)
+  let best = -1, cutI = -1, acc = 0
+  for (let i = 1; i < n; i++) {
+    acc += sorted[i - 1]
+    const m0 = acc / i, m1 = (total - acc) / (n - i)
+    const between = i * (n - i) * (m1 - m0) ** 2
+    if (between > best) { best = between; cutI = i }
+  }
+  const low = sorted.slice(0, cutI), high = sorted.slice(cutI)
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length
+  const ml = mean(low), mh = mean(high)
+  if (low.length < 0.12 * n || high.length < 0.12 * n || mh - ml < 3 || ml > 0.6 * mh) return null
+  return { cut: (sorted[cutI - 1] + sorted[cutI]) / 2, low, high }
+}
+
 const pct = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))]
 
 /**
@@ -94,6 +118,7 @@ const pct = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.r
  * malla y ± 0,1–0,3 m en altura; chimeneas y árboles que tapan el tejado cuentan.
  * @returns {null|{topM:number, ridgeM:number, wallTopM:number|null, groundMinZ:number, groundMaxZ:number, samples:number}}
  *   topM = punto más alto; ridgeM = percentil 95 (cumbrera sin chimeneas);
+ *   parts = si hay dos cuerpos de altura distinta: main {areaM2, ridgeM, roofLowM} y low {areaM2, heightM}.
  *   wallTopM = percentil 10 de la altura del tejado sobre la línea de fachada (parte más baja del tejado sobre el muro; el alero volado queda más bajo y por fuera).
  */
 export function buildingHeights(ringIn, zSurface, zTerrain, stepM = 0.5) {
@@ -130,9 +155,16 @@ export function buildingHeights(ringIn, zSurface, zTerrain, stepM = 0.5) {
     }
   }
   wall.sort((a, b) => a - b)
+  // Edificios con dos cuerpos (p. ej. casa + anexo bajo con terraza): alturas por separado.
+  const sp = splitHeightLevels(hs)
+  const cell = stepM * stepM
+  const parts = sp && {
+    main: { areaM2: sp.high.length * cell, ridgeM: pct(sp.high, 0.95), roofLowM: pct(sp.high, 0.1) },
+    low: { areaM2: sp.low.length * cell, heightM: pct(sp.low, 0.5) },
+  }
   return {
     topM: hs[hs.length - 1], ridgeM: pct(hs, 0.95), wallTopM: wall.length >= 4 ? pct(wall, 0.1) : null,
-    groundMinZ, groundMaxZ, samples: hs.length,
+    groundMinZ, groundMaxZ, samples: hs.length, parts: parts || null,
   }
 }
 

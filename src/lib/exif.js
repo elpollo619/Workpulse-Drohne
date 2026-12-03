@@ -48,6 +48,20 @@ function readAscii(view, tiffStart, entry, littleEndian) {
  * @returns {{lat:number,lng:number,altMSL:number|null,altAGL:number|null,yaw:number|null,
  *   gimbalPitch:number|null,gimbalYaw:number|null,absAltXMP:number|null,model:string|null}|null}
  */
+/**
+ * Paquete XMP en bruto de una foto (texto), para diagnóstico: permite ver qué
+ * etiquetas escribe de verdad el dron. Busca en los primeros 512 KB.
+ * @returns {string|null}
+ */
+export function extractXMP(buffer, maxChars = 8000) {
+  const head = new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 524288)))
+  const a = head.indexOf('<x:xmpmeta')
+  if (a < 0) return null
+  const b = head.indexOf('</x:xmpmeta>', a)
+  const xmp = head.slice(a, b < 0 ? a + maxChars : b + 12)
+  return xmp.length > maxChars ? xmp.slice(0, maxChars) + '\n…(recortado)' : xmp
+}
+
 export function parsePhotoMeta(buffer) {
   const view = new DataView(buffer)
   if (view.getUint16(0) !== 0xffd8) return null // no es JPEG

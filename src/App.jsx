@@ -40,7 +40,7 @@ import {
 import { openSitePlanPDF } from './lib/siteplan.js'
 import { fetchBuildingFootprint, buildingHeights, lv95Sampler, expandBox } from './lib/cadastre.js'
 import { fetchOerebExtract } from './lib/oereb.js'
-import { parsePhotoMeta } from './lib/exif.js'
+import { parsePhotoMeta, extractXMP } from './lib/exif.js'
 import { esc as escHTML } from './lib/html.js'
 import { MINI4PRO } from './lib/mission.js'
 
@@ -153,6 +153,7 @@ export default function App() {
   const [weather, setWeather] = useState(null) // condiciones de vuelo
   const [weatherBusy, setWeatherBusy] = useState(false)
   const [intel, setIntel] = useState(null) // radiografía del terreno
+  const [metaDump, setMetaDump] = useState(null) // metadatos en bruto de una foto (diagnóstico)
   const [autoB, setAutoB] = useState(null) // casa automática (huella oficial + alturas)
   const [showManual, setShowManual] = useState(false)
   const [showTour, setShowTour] = useState(false)
@@ -805,6 +806,22 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
 
   // Verificación de cobertura: lee el GPS EXIF de las fotos del vuelo y las
   // pinta sobre el mapa con su huella aproximada.
+  // 🔎 Diagnóstico: muestra lo que la app lee de UNA foto y su XMP en bruto. Todo en local.
+  async function onMetaFile(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    const buf = await f.slice(0, 600000).arrayBuffer()
+    let parsed = null
+    try { parsed = parsePhotoMeta(buf) } catch { /* se indica abajo */ }
+    const xmp = extractXMP(buf)
+    setMetaDump(
+      `Archivo: ${f.name}\nTamaño: ${(f.size / 1048576).toFixed(1)} MB\n\n` +
+      `--- Lo que lee Workpulse ---\n${parsed ? JSON.stringify(parsed, null, 1) : 'Sin GPS legible (¿foto reenviada o editada?)'}\n\n` +
+      `--- XMP en bruto ---\n${xmp ?? 'No hay paquete XMP en los primeros 512 KB.'}`
+    )
+  }
+
   async function onCoverageFiles(e) {
     const files = [...(e.target.files ?? [])]
     if (!files.length) return
@@ -1731,6 +1748,10 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
               {t('📷 Verificar cobertura del vuelo')}
               <input type="file" accept="image/jpeg" multiple hidden onChange={onCoverageFiles} />
             </label>
+            <label className="filebtn" title={t('Muestra las etiquetas que el dron escribe en la foto. No se envía nada: se lee en tu dispositivo.')}>
+              {t('🔎 Ver metadatos de una foto')}
+              <input type="file" accept="image/jpeg" hidden onChange={onMetaFile} data-testid="meta-file" />
+            </label>
             <p className="hint">
               Selecciona las fotos recién sacadas: el mapa muestra dónde disparó
               el drone, y la app mide el <b>solape real</b>, busca <b>huecos</b> y
@@ -2189,6 +2210,19 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             </button>
           </div>
         )}
+        {metaDump && (
+          <div className="home-overlay" data-testid="meta-dump" onMouseDown={(e) => e.target === e.currentTarget && setMetaDump(null)}>
+            <div className="home" style={{ maxWidth: 720 }}>
+              <button className="home-close" onClick={() => setMetaDump(null)}>✕</button>
+              <h2 style={{ marginTop: 0 }}>{t('🔎 Metadatos de la foto')}</h2>
+              <p className="hint">{t('Leído en tu dispositivo; no se ha enviado nada. Contiene las coordenadas de la foto: cópialo solo si quieres compartirlo.')}</p>
+              <textarea readOnly value={metaDump} style={{ width: '100%', height: 320, fontFamily: 'monospace', fontSize: 12 }} />
+              <div className="home-foot">
+                <button className="mini home-go" onClick={() => navigator.clipboard?.writeText(metaDump).then(() => setStatus(t('📋 Metadatos copiados.')))}>{t('📋 Copiar')}</button>
+              </div>
+            </div>
+          </div>
+        )}
         {autoB && (
           <div className="intel-card" data-testid="autob">
             <div className="intel-head">
@@ -2211,7 +2245,15 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             <div className="intel-row" data-testid="autob-heights">
               {autoB.heightsState === 'loading' && t('Calculando alturas con el modelo oficial…')}
               {autoB.heightsState === 'none' && t('Alturas no disponibles en este punto.')}
-              {autoB.heights && (
+              {autoB.heights?.parts && (
+                <>
+                  {t('Cuerpo principal')} (≈ {autoB.heights.parts.main.areaM2.toFixed(0)} m²): {t('Cumbrera')} <b>≈ {autoB.heights.parts.main.ridgeM.toFixed(1)} m</b> · {t('Tejado sobre el muro')} ≈ {autoB.heights.parts.main.roofLowM.toFixed(1)} m<br />
+                  {t('Cuerpo bajo (anexo o terraza)')} (≈ {autoB.heights.parts.low.areaM2.toFixed(0)} m²): <b>≈ {autoB.heights.parts.low.heightM.toFixed(1)} m</b><br />
+                  {t('Punto más alto')}: ≈ {autoB.heights.topM.toFixed(1)} m
+                  {' · '}{t('Desnivel del terreno')}: {(autoB.heights.groundMaxZ - autoB.heights.groundMinZ).toFixed(1)} m
+                </>
+              )}
+              {autoB.heights && !autoB.heights.parts && (
                 <>
                   {t('Cumbrera')}: <b>≈ {autoB.heights.ridgeM.toFixed(1)} m</b>
                   {autoB.heights.wallTopM != null && <> · {t('Tejado sobre el muro')}: ≈ {autoB.heights.wallTopM.toFixed(1)} m</>}
@@ -2226,7 +2268,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
             </div>
             <div className="intel-row"><small>
               {t('Huella: medición oficial (geodienste.ch)')}{autoB.quality ? `, ${autoB.quality}` : ''}. {t('Es el muro a nivel del suelo: sin aleros ni balcones.')}{' '}
-              {t('Alturas: estimación con el LiDAR oficial')}{autoB.year ? ` ${autoB.year}` : ''} {t('(± 0,3 m; árboles y chimeneas cuentan). Orientativo.')}
+              {t('Alturas: estimación con el LiDAR oficial')}{autoB.year ? ` ${autoB.year}` : ''} {t('(± 0,3 m; árboles y chimeneas cuentan). Orientativo.')}{' '}
+              {t('La foto aérea no es del todo vertical: el tejado puede verse desplazado respecto al contorno. El contorno es lo correcto.')}
             </small></div>
           </div>
         )}
