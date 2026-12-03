@@ -23,26 +23,30 @@ const STEPS = [
   },
   {
     target: 'tabs',
-    title: '📐 Medir / ⚙️ Procesar',
-    text: 'Dos pestañas: en Medir están las herramientas del día a día; en Procesar conviertes las fotos del vuelo en mapas, cargas el terreno oficial 🏔️ y comparas vuelos 🔥.',
+    title: '🧭 Espacios de trabajo',
+    text: 'Cinco fases, cada una con solo lo que necesita: 📍 Sitio (datos oficiales), 🛫 Vuelo (plan, checklist, control de calidad), ⚙️ Procesar (fotos → mapas), 📐 Medir (distancias, volúmenes, cubiertas, curvas de nivel) y 📄 Entregar (planos, informes, CAD, maqueta 3D). Con Ctrl+K buscas cualquier función.',
   },
   {
     target: 'tools',
+    ws: 'measure',
     title: '🧰 Las herramientas',
     text: 'Distancias con perfil de elevación, áreas, volúmenes, puntos GPS en LV95, plan de vuelo para tu DJI, informe solar de techos y la Radiografía 🧠 que cruza todas las fuentes oficiales de un toque.',
   },
   {
     target: 'weather',
+    ws: 'site',
     title: '🌤️ ¿Puedo volar?',
     text: 'Veredicto de vuelo al instante: pronóstico + viento MEDIDO ahora mismo por la estación oficial más cercana, y las mejores horas del día para mapear.',
   },
   {
     target: 'lists',
+    ws: 'measure',
     title: '📋 Tus mediciones',
     text: 'Todo lo medido queda listado y dibujado en el mapa con su etiqueta. Borra con ✕, y gestiona también tus puntos GPS y puntos de control GCP.',
   },
   {
     target: 'export',
+    ws: 'deliver',
     title: '💾 Exportar',
     text: 'GeoJSON, KML, GPX, CSV con coordenadas suizas, informe imprimible y copia de seguridad del proyecto. Tus datos nunca están atrapados.',
   },
@@ -58,7 +62,7 @@ const STEPS = [
   },
 ]
 
-export default function GuidedTour({ onClose }) {
+export default function GuidedTour({ onClose, onWorkspace }) {
   useLang() // re-renderiza al cambiar de idioma
   const [i, setI] = useState(0)
   const [rect, setRect] = useState(null)
@@ -67,6 +71,8 @@ export default function GuidedTour({ onClose }) {
   // Localiza y encuadra el objetivo del paso actual (se recalcula al
   // redimensionar). Si no existe, salta al siguiente.
   useLayoutEffect(() => {
+    // Cada paso puede vivir en otro espacio de trabajo: se abre antes de medir.
+    if (step.ws) onWorkspace?.(step.ws)
     function measure() {
       if (!step.target) return setRect(null)
       const el = document.querySelector(`[data-tour="${step.target}"]`)
@@ -75,10 +81,13 @@ export default function GuidedTour({ onClose }) {
       const r = el.getBoundingClientRect()
       setRect({ top: r.top, left: r.left, width: r.width, height: r.height })
     }
-    measure()
+    const raf = requestAnimationFrame(measure) // tras el re-render del espacio de trabajo
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [i, step.target])
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', measure)
+    }
+  }, [i, step.target, step.ws])
 
   // Paso sin elemento en pantalla → saltarlo (p.ej. layouts móviles).
   useEffect(() => {

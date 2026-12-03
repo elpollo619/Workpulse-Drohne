@@ -20,22 +20,53 @@ import path from 'node:path'
 
 const NODEODM = process.env.NODEODM_URL || 'http://localhost:3000'
 const PORT = process.env.PORT || 4000
+// Por defecto SOLO esta máquina. Para abrirlo a la red local: HOST=0.0.0.0
+// y, obligatoriamente, un WORKPULSE_TOKEN.
+const HOST = process.env.HOST || '127.0.0.1'
+const TOKEN = process.env.WORKPULSE_TOKEN || ''
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ||
+  'https://elpollo619.github.io,http://localhost:5173,http://localhost:4173')
+  .split(',').map((o) => o.trim()).filter(Boolean)
+const MAX_FILE_MB = Number(process.env.MAX_FILE_MB || 60) // una foto de 48 MP ronda 25 MB
+const MAX_FILES = Number(process.env.MAX_FILES || 2000)
 const UPLOAD_DIR = path.resolve('uploads')
 fs.mkdirSync(UPLOAD_DIR, { recursive: true })
 
+if (HOST !== '127.0.0.1' && HOST !== 'localhost' && !TOKEN) {
+  console.error('Negado: HOST abre el servidor a la red pero no hay WORKPULSE_TOKEN. Define un token o usa HOST=127.0.0.1.')
+  process.exit(1)
+}
+
 const app = express()
-const upload = multer({ dest: UPLOAD_DIR })
+const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: MAX_FILE_MB * 1024 * 1024, files: MAX_FILES } })
 
 app.use(express.json())
 
-// CORS abierto para desarrollo (la app corre en otro puerto).
+// CORS restringido a los orígenes de la app (no "*": cualquier web abierta en
+// el navegador podría leer tus ortofotos). Incluye la cabecera de Private
+// Network Access que Chrome exige para llamar a localhost desde una web HTTPS.
 app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-  if (req.method === 'OPTIONS') return res.sendStatus(204)
+  const origin = req.headers.origin
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+    res.setHeader('Access-Control-Allow-Private-Network', 'true')
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(origin && ALLOWED_ORIGINS.includes(origin) ? 204 : 403)
+  // Token opcional (obligatorio si el servidor escucha fuera de localhost).
+  if (TOKEN && req.headers.authorization !== `Bearer ${TOKEN}`) {
+    return res.status(401).json({ error: 'Token requerido' })
+  }
   next()
 })
+
+// Identificadores que se reenvían a NodeODM: solo formas conocidas (evita
+// recorrer rutas del motor con "../").
+const UUID_RE = /^[0-9a-f-]{8,64}$/i
+const ASSET_RE = /^[A-Za-z0-9_.-]{1,80}$/
+const cleanup = (files) => { for (const f of files) fs.unlink(f.path, () => {}) }
 
 // Registro en memoria de tareas lanzadas desde esta API (uuid -> metadatos).
 const tasks = new Map()
@@ -56,7 +87,11 @@ app.get('/api/health', async (_req, res) => {
 app.post('/api/tasks', upload.fields([{ name: 'images' }, { name: 'gcp', maxCount: 1 }]), async (req, res) => {
   const images = req.files?.images ?? []
   const gcp = req.files?.gcp?.[0]
-  if (!images.length) return res.status(400).json({ error: 'Sin imágenes' })
+  const allFiles = [...images, ...(gcp ? [gcp] : [])]
+  if (!images.length) {
+    cleanup(allFiles)
+    return res.status(400).json({ error: 'Sin imágenes' })
+  }
   try {
     const form = new FormData()
     for (const f of images) {
@@ -79,8 +114,7 @@ app.post('/api/tasks', upload.fields([{ name: 'images' }, { name: 'gcp', maxCoun
       maxContentLength: Infinity,
     })
     // Limpia los temporales locales; NodeODM ya tiene copia.
-    for (const f of images) fs.unlink(f.path, () => {})
-    if (gcp) fs.unlink(gcp.path, () => {})
+    cleanup(allFiles)
 
     tasks.set(data.uuid, {
       uuid: data.uuid,
@@ -91,6 +125,7 @@ app.post('/api/tasks', upload.fields([{ name: 'images' }, { name: 'gcp', maxCoun
     })
     res.json({ uuid: data.uuid })
   } catch (err) {
+    cleanup(allFiles) // tampoco se dejan fotos del cliente en disco si falla
     res.status(500).json({ error: 'No se pudo crear la tarea', detail: err.message })
   }
 })
@@ -102,6 +137,7 @@ app.get('/api/tasks', (_req, res) => {
 
 // Estado/progreso de una tarea.
 app.get('/api/tasks/:uuid', async (req, res) => {
+  if (!UUID_RE.test(req.params.uuid)) return res.status(400).json({ error: 'Identificador no válido' })
   try {
     const { data } = await axios.get(`${NODEODM}/task/${req.params.uuid}/info`)
     res.json(data)
@@ -112,6 +148,9 @@ app.get('/api/tasks/:uuid', async (req, res) => {
 
 // Descarga de un asset del resultado (proxy a NodeODM).
 app.get('/api/tasks/:uuid/download/:asset', async (req, res) => {
+  if (!UUID_RE.test(req.params.uuid) || !ASSET_RE.test(req.params.asset) || req.params.asset.includes('..')) {
+    return res.status(400).json({ error: 'Identificador no válido' })
+  }
   try {
     const url = `${NODEODM}/task/${req.params.uuid}/download/${req.params.asset}`
     const stream = await axios.get(url, { responseType: 'stream' })
@@ -121,7 +160,8 @@ app.get('/api/tasks/:uuid/download/:asset', async (req, res) => {
   }
 })
 
-app.listen(PORT, () => {
-  console.log(`Workpulse Drohne — API de procesamiento en http://localhost:${PORT}`)
+app.listen(PORT, HOST, () => {
+  console.log(`Workpulse Drohne — API de procesamiento en http://${HOST}:${PORT}${TOKEN ? ' (con token)' : ''}`)
+  console.log(`Orígenes permitidos: ${ALLOWED_ORIGINS.join(', ')}`)
   console.log(`NodeODM esperado en ${NODEODM}`)
 })

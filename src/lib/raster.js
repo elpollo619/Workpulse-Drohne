@@ -13,6 +13,7 @@ const proj4 = proj4module.default ?? proj4module
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon'
 import { polygon as turfPolygon, point as turfPoint } from '@turf/helpers'
 import { EPSG_2056 } from './swiss.js'
+import { mPerDegLat, mPerDegLon } from './geo.js'
 
 /** Devuelve una definición proj4 para un código EPSG común (4326, 3857, UTM, LV95). */
 export function proj4defForEPSG(epsg) {
@@ -38,10 +39,9 @@ export async function loadGeoRaster(arrayBuffer) {
 }
 
 /** Metros por grado de longitud a una latitud dada (para rasters geográficos). */
-function metersPerDegLon(lat) {
-  return 111320 * Math.cos((lat * Math.PI) / 180)
-}
-const METERS_PER_DEG_LAT = 110540
+const metersPerDegLon = mPerDegLon
+// Latitud media de Suiza: exacto aquí (±0.03 %), < 0.6 % en el resto del mundo.
+const METERS_PER_DEG_LAT = mPerDegLat(46.8)
 
 /**
  * Bounding box del anillo en el CRS del raster: permite descartar celdas de un

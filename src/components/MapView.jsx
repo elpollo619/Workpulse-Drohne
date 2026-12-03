@@ -5,12 +5,14 @@ import '@geoman-io/leaflet-geoman-free'
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css'
 import GeoRasterLayer from 'georaster-layer-for-leaflet'
 import { loadGeoRaster, buildDiffGrid, buildDesignGrid, computeShadowGrid } from '../lib/raster.js'
+import { computeSlopeGrid } from '../lib/surface.js'
 import { fmtDistance, fmtArea, fmtVolume } from '../lib/measure.js'
-import { SWISS_LAYERS, SWISS_OVERLAYS, BERN_CENTER, wgs84ToLV95, isInSwitzerland } from '../lib/swiss.js'
+import { SWISS_LAYERS, SWISS_OVERLAYS, BERN_CENTER, wgs84ToLV95, isInSwitzerland, orthoYearURL } from '../lib/swiss.js'
 
 // Arregla las rutas de los iconos por defecto de Leaflet bajo Vite.
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerShadow from 'leaflet/dist/images/marker-shadow.png'
+import { esc } from '../lib/html.js'
 const DefaultIcon = L.icon({
   iconUrl: markerIcon,
   shadowUrl: markerShadow,
@@ -37,6 +39,9 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
   const dsmPrevRef = useRef(null) // DSM del vuelo anterior (comparación)
   const heatmapRef = useRef(null) // overlay del mapa de calor de cambios
   const shadowRef = useRef(null) // overlay del mapa de sombras
+  const slopeRef = useRef(null) // overlay del mapa de pendientes
+  const contourRef = useRef(null) // curvas de nivel
+  const histRef = useRef(null) // ortofoto histórica
   const trackLayerRef = useRef(null) // traza del vuelo (libro de vuelos)
   const solarLayerRef = useRef(null) // techo del informe solar
   const coverageLayerRef = useRef(null) // fotos del vuelo (cobertura)
@@ -160,7 +165,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
       if (active === 'distance') {
         const coords = layer.getLatLngs().map((p) => [p.lng, p.lat])
         onDraw?.({ tool: 'distance', coords })
-      } else if (active === 'area' || active === 'volume' || active === 'plan') {
+      } else if (active === 'area' || active === 'volume' || active === 'plan' || active === 'roof') {
         const ring = layer.getLatLngs()[0].map((p) => [p.lng, p.lat])
         onDraw?.({ tool: active, coords: ring })
       } else if (active === 'point' || active === 'solar' || active === 'intel' || active === 'orbit') {
@@ -177,8 +182,11 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
     const map = mapRef.current
     if (!map) return
     map.pm.disableDraw()
-    if (tool === 'distance') map.pm.enableDraw('Line')
-    else if (tool === 'area' || tool === 'volume' || tool === 'plan') map.pm.enableDraw('Polygon')
+    // Las herramientas de medición siguen activas tras cada trazo (varias
+    // medidas seguidas); el plan de vuelo es de un solo polígono.
+    if (tool === 'distance') map.pm.enableDraw('Line', { continueDrawing: true })
+    else if (tool === 'plan') map.pm.enableDraw('Polygon')
+    else if (tool === 'area' || tool === 'volume' || tool === 'roof') map.pm.enableDraw('Polygon', { continueDrawing: true })
     else if (tool === 'point' || tool === 'solar' || tool === 'intel' || tool === 'orbit') map.pm.enableDraw('Marker', { markerStyle: { icon: DefaultIcon } })
   }, [tool])
 
@@ -278,11 +286,60 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
       shadowRef.current = L.imageOverlay(canvas.toDataURL(), g.bounds, { opacity: 0.9, interactive: false }).addTo(map)
       return { shadowFrac: g.shadowFrac, sunUp: g.sunUp }
     },
+    /** Muestra la ortofoto oficial de un año (o la quita con null). */
+    setOrthoYear(year) {
+      const map = mapRef.current
+      if (histRef.current) { map.removeLayer(histRef.current); histRef.current = null }
+      if (year == null) return
+      histRef.current = L.tileLayer(orthoYearURL(year), {
+        maxZoom: 22, maxNativeZoom: 20, zIndex: 5, attribution: `© swisstopo (SWISSIMAGE ${year})`,
+      }).addTo(map)
+    },
+    /** Superpone (o quita, con dsm=null) el mapa de pendientes del DSM. */
+    showSlope(dsm) {
+      const map = mapRef.current
+      if (slopeRef.current) { map.removeLayer(slopeRef.current); slopeRef.current = null }
+      if (!dsm) return undefined
+      const g = computeSlopeGrid(dsm)
+      if (!g) return null
+      const canvas = document.createElement('canvas')
+      canvas.width = g.gw
+      canvas.height = g.gh
+      canvas.getContext('2d').putImageData(new ImageData(g.rgba, g.gw, g.gh), 0, 0)
+      slopeRef.current = L.imageOverlay(canvas.toDataURL(), g.bounds, { opacity: 0.8, interactive: false }).addTo(map)
+      return { meanSlopeDeg: g.meanSlopeDeg, maxSlopeDeg: g.maxSlopeDeg, flatFrac: g.flatFrac }
+    },
+    /** Dibuja (o quita, con res=null) las curvas de nivel calculadas. */
+    showContours(res) {
+      const map = mapRef.current
+      if (contourRef.current) { map.removeLayer(contourRef.current); contourRef.current = null }
+      if (!res) return
+      const group = L.featureGroup()
+      for (const c of res.contours) {
+        for (const line of c.lines) {
+          const pl = L.polyline(line.map(([lng, lat]) => [lat, lng]), {
+            color: '#fbbf24', weight: c.major ? 2.2 : 1, opacity: c.major ? 0.95 : 0.7, interactive: false,
+          }).addTo(group)
+          if (c.major && line.length > 12) {
+            pl.bindTooltip(`${c.level} m`, { permanent: true, direction: 'center', className: 'contour-label' })
+          }
+        }
+      }
+      contourRef.current = group.addTo(map)
+    },
     /** Redibuja todas las mediciones y puntos del proyecto. */
     syncProject(project) {
       const group = projectLayerRef.current
       if (!group) return
       group.clearLayers()
+
+      // Faldones de cubierta (Dachaufmass).
+      ;(project.roof?.facets ?? []).forEach((fc, k) => {
+        const label = `F${k + 1} · ${fc.slopeDeg.toFixed(0)}° · ${fc.trueAreaM2.toFixed(1)} m²`
+        L.polygon(fc.ring.map(([lng, lat]) => [lat, lng]), { color: '#f472b6', weight: 2, fillOpacity: 0.18 })
+          .bindTooltip(label, { permanent: true, direction: 'center', className: 'measure-label' })
+          .addTo(group)
+      })
 
       for (const m of project.measurements) {
         if (m.type === 'distance') {
@@ -319,7 +376,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
           ? `LV95 ${lv95.e.toFixed(1)} / ${lv95.n.toFixed(1)}`
           : `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`
         L.marker([p.lat, p.lng], { icon: DefaultIcon })
-          .bindPopup(`<b>${p.label || 'Punto'}</b><br>${coordTxt}${p.elev != null ? `<br>${p.elev.toFixed(2)} m s.n.m.` : ''}`)
+          .bindPopup(`<b>${esc(p.label || 'Punto')}</b><br>${coordTxt}${p.elev != null ? `<br>${p.elev.toFixed(2)} m s.n.m.` : ''}`)
           .addTo(group)
       }
     },
@@ -350,8 +407,9 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
       const map = mapRef.current
       if (!map) return
       map.pm.disableDraw()
-      if (tool === 'distance') map.pm.enableDraw('Line')
-      else if (tool === 'area' || tool === 'volume' || tool === 'plan') map.pm.enableDraw('Polygon')
+      if (tool === 'distance') map.pm.enableDraw('Line', { continueDrawing: true })
+      else if (tool === 'plan') map.pm.enableDraw('Polygon')
+      else if (tool === 'area' || tool === 'volume' || tool === 'roof') map.pm.enableDraw('Polygon', { continueDrawing: true })
     },
     /** Termina el dibujo en curso con los vértices ya puestos. */
     finishDraw() {
@@ -439,7 +497,7 @@ const MapView = forwardRef(function MapView({ tool, onDraw, onStatus }, ref) {
         }).addTo(group)
         L.circleMarker([m.lat, m.lng], {
           radius: 3.5, color: '#fff', weight: 1, fillColor: '#22d3ee', fillOpacity: 1,
-        }).bindPopup(`📷 ${m.name}<br>${m.lat.toFixed(6)}, ${m.lng.toFixed(6)}${m.altAGL != null ? `<br>altura ${m.altAGL.toFixed(0)} m AGL` : ''}`)
+        }).bindPopup(`📷 ${esc(m.name)}<br>${m.lat.toFixed(6)}, ${m.lng.toFixed(6)}${m.altAGL != null ? `<br>altura ${m.altAGL.toFixed(0)} m AGL` : ''}`)
           .addTo(group)
       }
       if (path.length >= 2) {

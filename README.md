@@ -1,5 +1,7 @@
 # Workpulse Drohne
 
+> **Estado y documentación:** [docs/AUDIT.md](docs/AUDIT.md) (qué funciona de verdad), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/RESEARCH.md](docs/RESEARCH.md), [docs/FIELD_TESTS.md](docs/FIELD_TESTS.md). Pruebas: `npm test`.
+
 Plataforma web para **medir** a partir de vuelos de drone: distancias, áreas,
 volúmenes de acopios, puntos GPS y modelos 3D — pensada para drones DJI de
 consumo como el **DJI Mini 4 Pro**.
@@ -24,7 +26,7 @@ consumo como el **DJI Mini 4 Pro**.
 | ⚙️ Procesar fotos → orto/DSM | ✅ Integrado | Pestaña *Procesar*: sube fotos, progreso en vivo, carga automática de resultados (requiere NodeODM en `server/`) |
 | 📐 Volumen base perímetro | ✅ Funcional | Superficie base interpolada del borde del acopio (estándar profesional) |
 | 🏔️ Volumen vs terreno oficial | ✅ Funcional | Base swissALTI3D: volumen = DSM del drone − terreno oficial suizo |
-| 🛫 Plan de vuelo automático | ✅ Funcional | Polígono → rejilla óptima → misión KMZ para DJI Fly (Mini 4 Pro) |
+| 🛫 Plan de vuelo automático | ⚠️ Sin validar en vuelo real (ver docs/FIELD_TESTS.md, prueba 0) | Polígono → rejilla óptima → misión KMZ para DJI Fly (Mini 4 Pro) |
 | 📷 Foto 360° con medición | ✅ Funcional | Insta360/equirectangular: distancias reales sobre el suelo con altura de cámara conocida |
 
 ### 🇨🇭 Integración suiza (swisstopo / geo.admin.ch)

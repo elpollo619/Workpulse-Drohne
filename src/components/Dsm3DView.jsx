@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { mPerDegLat, mPerDegLon } from '../lib/geo.js'
 
 // Rampa de color por elevación (de bajo a alto): azul → verde → amarillo → rojo.
 function elevationColor(t) {
@@ -46,8 +47,8 @@ export default function Dsm3DView({ georaster, onClose }) {
     // geográfico, aproximamos por latitud media — suficiente para visualizar).
     const isGeographic = projection === 4326 || projection === '4326'
     const midLat = isGeographic ? (georaster.ymin + georaster.ymax) / 2 : 0
-    const cellW = isGeographic ? pixelWidth * 111320 * Math.cos((midLat * Math.PI) / 180) * step : pixelWidth * step
-    const cellH = isGeographic ? pixelHeight * 110540 * step : pixelHeight * step
+    const cellW = isGeographic ? pixelWidth * mPerDegLon(midLat) * step : pixelWidth * step
+    const cellH = isGeographic ? pixelHeight * mPerDegLat(midLat) * step : pixelHeight * step
 
     // Rango de elevación (ignorando noData).
     let minZ = Infinity, maxZ = -Infinity

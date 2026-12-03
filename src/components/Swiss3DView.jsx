@@ -5,7 +5,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { TilesRenderer } from '3d-tiles-renderer'
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins'
 import { fetchSwissTerrainDSM } from '../lib/terrain.js'
-import { lv95ToWGS84, wgs84ToLV95 } from '../lib/swiss.js'
+import { lv95ToWGS84, wgs84ToLV95, fetchGeoidOffset } from '../lib/swiss.js'
 import { fetchSwissimageBackground, lngLatToPixel } from '../lib/siteplan.js'
 import { t, useLang } from '../lib/i18n.js'
 
@@ -16,10 +16,11 @@ import { t, useLang } from '../lib/i18n.js'
 
 const TILESET = 'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/tileset.json'
 
-// Los edificios usan alturas elipsoidales; swissALTI3D es ortométrico. La
-// ondulación del geoide en Suiza es ~46–55 m; una constante media basta para
-// visualizar (error local < 3 m repartido entre terreno y edificios).
-const GEOID_CH = 49.6
+// Los edificios usan alturas elipsoidales; swissALTI3D es ortométrico (LN02).
+// La ondulación del geoide en Suiza va de ~46,8 a ~55,1 m: se pide el valor
+// exacto del sitio al servicio REFRAME de swisstopo y esta media solo se usa
+// mientras llega (o si no hay conexión).
+const GEOID_FALLBACK = 49.6
 
 const WGS84_A = 6378137
 const WGS84_E2 = 6.69437999014e-3
@@ -66,6 +67,7 @@ export default function Swiss3DView({ center, onClose }) {
     // --- marco local ENU en el centro pedido ---
     const [lng0, lat0] = center
     let alt0 = 550 // se afina con el terreno cuando llega
+    let geoidN = GEOID_FALLBACK // se sustituye por el valor oficial del sitio
 
     const lat = (lat0 * Math.PI) / 180
     const lngR = (lng0 * Math.PI) / 180
@@ -89,7 +91,7 @@ export default function Swiss3DView({ center, onClose }) {
     })
 
     const placeTiles = () => {
-      const origin = ecefFrom(lat0, lng0, alt0 + GEOID_CH)
+      const origin = ecefFrom(lat0, lng0, alt0 + geoidN)
       const m = new THREE.Matrix4().makeBasis(east, north, up).setPosition(origin)
       tiles.group.matrix.copy(m.invert())
       tiles.group.matrixAutoUpdate = false
@@ -116,6 +118,12 @@ export default function Swiss3DView({ center, onClose }) {
           alt0 = zC
           placeTiles()
         }
+        // Geoide exacto del sitio (REFRAME): recoloca los edificios sobre el terreno.
+        fetchGeoidOffset(lng0, lat0, alt0).then((N) => {
+          if (disposed || N == null) return
+          geoidN = N
+          placeTiles()
+        })
 
         const step = Math.max(1, Math.ceil(Math.max(g.width, g.height) / 220))
         const gw = Math.floor(g.width / step)

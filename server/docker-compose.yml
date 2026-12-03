@@ -9,7 +9,8 @@ services:
   nodeodm:
     image: opendronemap/nodeodm:latest
     ports:
-      - "3000:3000"
+      # Solo accesible desde esta máquina: NodeODM no tiene autenticación.
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./data/nodeodm:/var/www/data
     restart: unless-stopped

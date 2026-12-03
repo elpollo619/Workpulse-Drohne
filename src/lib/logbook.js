@@ -5,8 +5,11 @@
 // práctica de llevar un libro de vuelos (operador registrado BAZL/EASA), todo
 // local y sin depender de servicios en la nube.
 
-const METERS_PER_DEG_LAT = 110540
-const metersPerDegLon = (lat) => 111320 * Math.cos((lat * Math.PI) / 180)
+import { mPerDegLat, mPerDegLon } from './geo.js'
+
+// Latitud media de Suiza: exacto aquí (±0.03 %), < 0.6 % en el resto del mundo.
+const METERS_PER_DEG_LAT = mPerDegLat(46.8)
+const metersPerDegLon = mPerDegLon
 
 // Palabras clave por columna (ASCII, ya normalizadas) para autodetección.
 const COLS = {

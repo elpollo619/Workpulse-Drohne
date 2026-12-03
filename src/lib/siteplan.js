@@ -10,6 +10,7 @@
 
 import { wgs84ToLV95 } from './swiss.js'
 import { t } from './i18n.js'
+import { esc } from './html.js'
 
 const TILE = 256
 const CADASTRAL_URL = (z, x, y) =>
@@ -160,7 +161,7 @@ export function composeSitePlanSVG({ project, bounds, background = null, zoom = 
   parts.push(`<rect x="${M}" y="${M}" width="${S(drawW)}" height="${S(drawH)}" fill="none" stroke="#000" stroke-width="0.4"/>`)
 
   const txt = (x, y, text, size = 2.5, anchor = 'middle', color = '#000') =>
-    `<text x="${S(x)}" y="${S(y)}" font-size="${size}" font-family="Helvetica, Arial, sans-serif" text-anchor="${anchor}" fill="${color}">${text}</text>`
+    `<text x="${S(x)}" y="${S(y)}" font-size="${size}" font-family="Helvetica, Arial, sans-serif" text-anchor="${anchor}" fill="${color}">${esc(text)}</text>`
 
   // Parcela catastral resaltada (azul discontinuo + número).
   if (parcel?.rings?.length) {

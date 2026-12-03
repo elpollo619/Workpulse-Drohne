@@ -4,9 +4,7 @@
 
 import { fmtDistance, fmtArea, fmtVolume } from './measure.js'
 import { wgs84ToLV95, isInSwitzerland } from './swiss.js'
-
-const esc = (s) =>
-  String(s ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))
+import { esc } from './html.js'
 
 export function openPrintableReport(project) {
   const rows = []
@@ -40,7 +38,7 @@ export function openPrintableReport(project) {
   })
 
   const gcpRows = project.gcps.map(
-    (g) => `<tr><td>🎯 ${esc(g.name)}</td><td>${g.lat.toFixed(6)}, ${g.lng.toFixed(6)}</td><td>${g.elev} m</td></tr>`
+    (g) => `<tr><td>🎯 ${esc(g.name)}</td><td>${g.lat.toFixed(6)}, ${g.lng.toFixed(6)}</td><td>${esc(g.elev)} m</td></tr>`
   )
 
   const html = `<!doctype html>

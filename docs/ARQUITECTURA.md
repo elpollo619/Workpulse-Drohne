@@ -1,5 +1,9 @@
 # Arquitectura y decisiones técnicas
 
+> ⚠️ **Documento histórico (v0.1).** Vigente: [ARCHITECTURE.md](ARCHITECTURE.md) y
+> [DJI_COMPATIBILITY.md](DJI_COMPATIBILITY.md). Corrección importante: el DJI Mobile SDK v5 **sí** admite el
+> Mini 4 Pro desde la v5.13, pero solo con el mando RC-N2/N3; con el DJI RC 2 sigue sin haber SDK.
+
 ## 1. Restricción de partida: el hardware DJI es cerrado
 
 El DJI Mini 4 Pro y el mando DJI RC 2 **no admiten software de terceros**:

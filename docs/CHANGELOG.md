@@ -1,0 +1,49 @@
+# Registro de cambios
+
+## 0.2.0 — 2026-12-03 (rama de trabajo, **sin publicar**)
+
+### Nuevo
+- **Espacios de trabajo**: 📍 Sitio, 🛫 Vuelo, ⚙️ Procesar, 📐 Medir, 📄 Entregar. Paleta de comandos (Ctrl+K). Tema
+  claro/oscuro.
+- **Medición de cubiertas (Dachaufmass)**: faldones con plano ajustado al modelo o pendiente a mano; cumbrera,
+  alero, borde lateral, limatesa, limahoya y borde de cubierta plana; cantidades con merma, precios e informe PDF.
+- **Curvas de nivel** y **mapa de pendientes**; las curvas se exportan en el DXF 3D (capa CURVAS).
+- **Maqueta STL** del modelo cargado, cerrada, a escala y en milímetros.
+- **Centro DJI Mini 4 Pro**: equipo, baterías, mantenimiento, checklist previa al vuelo, 9 perfiles de captura con
+  velocidad e intervalo para vuelo manual asistido.
+- **Formato de misión nativo de DJI Fly** (recto o curvo), con el formato anterior como alternativa.
+- **Modelo de superficie oficial con edificios** (swissSURFACE3D Raster, 0,5 m).
+- **Ortofotos históricas** de swisstopo por año real de vuelo.
+- Radiografía: geología, clase de terreno sísmico, radón, ISOS, bienes culturales. ÖREB en 9 cantones.
+- Control de calidad de fotos: sobre/subexposición, modelo de cámara, inclinación del gimbal.
+- Servidor de procesado configurable desde la app publicada (dirección y token).
+- 40 pruebas unitarias (`npm test`), obligatorias para desplegar.
+
+### Corregido
+- Distancias y áreas medían un 0,3 % de menos (cálculo sobre esfera) → elipsoide WGS84.
+- Óptica del Mini 4 Pro: 9,6 × 7,2 mm y 6,72 mm (antes 9,8 × 7,3 / 6,7; la huella salía 2–4 % optimista).
+- Límite de waypoints: 200 (oficial). Aviso si quedan menos de 2 s entre fotos.
+- Suiza 3D: ondulación del geoide del sitio en lugar de una constante.
+- Las herramientas de medir permanecen activas tras cada trazo.
+- La guía decía que mover el stick cancela la misión: se detiene con el botón de pausa.
+
+### Seguridad
+- Escapado de todo texto en informes y popups; filtro de URL de imagen.
+- Importación de proyectos validada campo a campo.
+- Proxy de procesado: solo `127.0.0.1` por defecto, token obligatorio para abrirlo a la red, CORS por lista de
+  orígenes, límites de subida, borrado de temporales, validación de identificadores. NodeODM publicado solo en
+  `127.0.0.1`.
+- Almacenamiento lleno: aviso en vez de fallo; pantalla de error con copia de rescate.
+- `npm audit fix`: de 23 a 17 avisos (los restantes, en herramientas de compilación de una dependencia).
+
+### Cambios que notarás
+- La barra lateral ya no tiene dos pestañas sino cinco. Fachadas, inspecciones y exportaciones están en 📄 Entregar;
+  cobertura de fotos y libro de vuelos, en 🛫 Vuelo.
+- Los planes de vuelo dan cifras algo distintas (óptica corregida).
+- Los proyectos guardados siguen funcionando sin migración; se añade `roof` al proyecto y una clave nueva
+  `workpulse.fleet.v1` para el Centro del dron.
+
+## 0.1.0 — hasta 2026-11 (publicada)
+
+31 entregas: mapa suizo, mediciones, volúmenes, plan de vuelo, órbita, control de calidad, OpenDroneMap, libro de
+vuelos, radiografía, ÖREB (Berna), Suiza 3D, fachadas, Situationsplan, inspecciones, DXF/XYZ, manual, tour, ES/DE.
