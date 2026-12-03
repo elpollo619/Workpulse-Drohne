@@ -12,6 +12,7 @@ import ProfileChart from './components/ProfileChart.jsx'
 import RoofPanel from './components/RoofPanel.jsx'
 import DroneCenter from './components/DroneCenter.jsx'
 import CommandPalette from './components/CommandPalette.jsx'
+import Launcher from './components/Launcher.jsx'
 import { buildContours, fitPlane, planeFromPitch } from './lib/surface.js'
 import { buildTerrainSTL, downloadSTL, PRINT_SCALES } from './lib/stl.js'
 import { saveRaster, loadRaster, deleteRaster } from './lib/rasterStore.js'
@@ -53,6 +54,22 @@ const TOOLS = [
   { id: 'intel', label: '🧠 Radiografía', hint: 'Toca cualquier punto: dossier oficial completo del sitio en un segundo' },
 ]
 
+// Iconos de línea propios (24×24) para la barra lateral.
+const I = (d) => <svg viewBox="0 0 24 24" aria-hidden="true">{d}</svg>
+const WS_ICONS = {
+  site: I(<><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.800 12 21 12 21z" /><circle cx="12" cy="9.500" r="2.500" /></>),
+  fly: I(<><circle cx="5" cy="6" r="2.500" /><circle cx="19" cy="6" r="2.500" /><circle cx="5" cy="18" r="2.500" /><circle cx="19" cy="18" r="2.500" /><path d="M7 8l3 2.500M17 8l-3 2.500M7 16l3-2.500M17 16l-3-2.500" /><rect x="9.500" y="9.500" width="5" height="5" rx="1.200" /></>),
+  process: I(<><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 12.500l9 5 9-5" /><path d="M3 17l9 5 9-5" /></>),
+  measure: I(<><path d="M3 17L17 3l4 4L7 21l-4-4z" /><path d="M7 13l2 2M10 10l2 2M13 7l2 2" /></>),
+  deliver: I(<><path d="M6 3h8l5 5v13H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></>),
+}
+const LOGO = (
+  <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2.200" strokeLinecap="round">
+    <circle cx="8" cy="9" r="4" /><circle cx="24" cy="9" r="4" /><path d="M11 12l3 3M21 12l-3 3" />
+    <rect x="12.500" y="14" width="7" height="6" rx="2" fill="#fff" stroke="none" /><path d="M16 20v3M12 26h8" />
+  </svg>
+)
+
 // Espacios de trabajo: cada uno muestra solo lo que hace falta para esa fase.
 const WORKSPACES = [
   { id: 'site', icon: '📍', label: 'Sitio', hint: 'Analizar el emplazamiento con datos oficiales', tools: ['pan', 'intel', 'solar'] },
@@ -88,6 +105,7 @@ export default function App() {
   const [status, setStatus] = useState(null)
   const [tab, setTab] = useState('measure') // espacio de trabajo activo (WORKSPACES)
   const [showCenter, setShowCenter] = useState(false) // Centro DJI Mini 4 Pro
+  const [showHome, setShowHome] = useState(() => !localStorage.getItem('workpulse.home.hide')) // pantalla de inicio por tareas
   const [showPalette, setShowPalette] = useState(false) // paleta de comandos (Ctrl+K)
   const [contours, setContours] = useState(null) // curvas de nivel calculadas
   const [slopeOn, setSlopeOn] = useState(false)
@@ -98,7 +116,7 @@ export default function App() {
   const [swipe, setSwipe] = useState(0.5) // cortina antes/después (fracción de la vista)
   const [dsmInfo, setDsmInfo] = useState(null) // modelo cargado en este proyecto
   const [missionFormat, setMissionFormat] = useState(() => localStorage.getItem('workpulse.missionFormat') || 'fly-straight')
-  const [theme, setTheme] = useState(() => localStorage.getItem('workpulse.theme') || 'dark')
+  const [theme, setTheme] = useState(() => localStorage.getItem('workpulse.theme') || 'light')
   const [show3D, setShow3D] = useState(false)
   const [shadowHour, setShadowHour] = useState(null) // hora del análisis de sombras
   const [swiss3D, setSwiss3D] = useState(null) // centro [lng,lat] del visor Suiza 3D
@@ -115,13 +133,6 @@ export default function App() {
   const [showManual, setShowManual] = useState(false)
   const [showTour, setShowTour] = useState(false)
 
-  // Primera visita: se abre el manual solo, una única vez.
-  useEffect(() => {
-    if (!localStorage.getItem('workpulse.manual.seen')) {
-      localStorage.setItem('workpulse.manual.seen', '1')
-      setShowManual(true)
-    }
-  }, [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -146,6 +157,25 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  const activeWs = WORKSPACES.find((w) => w.id === tab) ?? WORKSPACES[3]
+
+  // 🏠 Pantalla de inicio: cada tarea abre su espacio de trabajo y herramienta.
+  function pickTask(id) {
+    setShowHome(false)
+    const tools = { intel: 'intel', plan: 'plan', orbit: 'orbit', distance: 'distance', roof: 'roof', volume: 'volume' }
+    if (tools[id]) return activateTool(tools[id])
+    if (id === 'weather') { goWorkspace('site'); checkWeather() }
+    else if (id === 'years') { goWorkspace('site'); loadOrthoYears() }
+    else if (id === 'surface') { goWorkspace('measure'); loadOfficialTerrain('dsm', 'surface') }
+    else if (id === 'center') { goWorkspace('fly'); setShowCenter(true) }
+    else if (id === 'qa') { goWorkspace('fly'); setStatus(t('📷 Pulsa «Verificar cobertura del vuelo» y elige las fotos originales del dron.')) }
+    else if (id === 'process') goWorkspace('process')
+    else if (id === 'facade') { goWorkspace('deliver'); setFacadeEditing('new') }
+    else if (id === 'inspection') { goWorkspace('deliver'); setInspectionEditing('new') }
+    else if (id === 'deliver') goWorkspace('deliver')
+    else if (id === 'stl') { goWorkspace('deliver'); setStatus(t('🖨️ Carga un modelo (⚙️ Procesar) y pulsa «Descargar maqueta STL».')) }
+  }
 
   const wsTools = TOOLS.filter((tl) => WORKSPACES.find((w) => w.id === tab)?.tools.includes(tl.id))
 
@@ -1062,6 +1092,7 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
     { id: 'siteplan', label: '🗺️ Situationsplan', group: 'Entregar', run: exportSitePlan },
     { id: 'stl', label: '🖨️ Descargar maqueta STL', group: 'Entregar', keywords: '3d druck bambu print', run: () => { goWorkspace('deliver'); printModel() } },
     { id: 'gcp', label: '🎯 Editor de puntos de control GCP', group: 'Medir', run: () => setShowGcpEditor(true) },
+    { id: 'home', label: '🏠 Inicio: ¿qué quieres hacer?', group: 'Ayuda', run: () => setShowHome(true) },
     { id: 'manual', label: '📖 Manual', group: 'Ayuda', run: () => setShowManual(true) },
     { id: 'tour', label: '🎓 Tour guiado', group: 'Ayuda', run: () => { setSidebarOpen(true); setShowTour(true) } },
     { id: 'theme', label: '🌗 Tema claro / oscuro', group: 'Ayuda', run: () => setTheme((v) => (v === 'dark' ? 'light' : 'dark')) },
@@ -1078,37 +1109,38 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
       >
         {sidebarOpen ? '✕' : '☰'}
       </button>
+      <nav className="rail" data-tour="tabs">
+        <button className="rail-logo" title={t('Inicio: ¿qué quieres hacer?')} onClick={() => setShowHome(true)} data-testid="open-home">{LOGO}</button>
+        <div className="ws-tabs">
+          {WORKSPACES.map((w) => (
+            <button key={w.id} className={tab === w.id ? 'active' : ''} title={t(w.hint)} onClick={() => goWorkspace(w.id)}>
+              <span className="ws-icon">{WS_ICONS[w.id]}</span>
+              <span className="ws-label">{t(w.label)}</span>
+            </button>
+          ))}
+        </div>
+        <div className="rail-spacer" />
+        <button className="rail-mini" onClick={() => setShowPalette(true)} title={t('Buscar cualquier función (Ctrl+K)')} data-testid="open-palette">🔎</button>
+        <button className="rail-mini" data-tour="manual" onClick={() => setShowManual(true)} title={t('📖 Manual')}>📖</button>
+        <button className="rail-mini" onClick={() => { setSidebarOpen(true); setShowTour(true) }} title={t('🎓 Tour guiado')} data-testid="open-tour">🎓</button>
+        <button className="rail-mini" onClick={() => setTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={t('Tema claro / oscuro')} data-testid="toggle-theme">
+          {theme === 'dark' ? '☀️' : '🌙'}
+        </button>
+        <div className="rail-lang">
+          <button className={lang === 'es' ? 'lang-active' : ''} onClick={() => setLang('es')} title="Español">ES</button>
+          <button className={lang === 'de' ? 'lang-active' : ''} onClick={() => setLang('de')} title="Deutsch (Schweiz)">DE</button>
+        </div>
+      </nav>
       <aside className={sidebarOpen ? 'sidebar' : 'sidebar hidden'}>
         <header className="brand">
           <h1>Workpulse<span>Drohne</span></h1>
-          <p>{t('Medición fotogramétrica · Berna 🇨🇭')}</p>
-          <div className="help-row">
-            <button className="mini" data-tour="manual" onClick={() => setShowManual(true)}>
-              {t('📖 Manual')}
-            </button>
-            <button className="mini" onClick={() => { setSidebarOpen(true); setShowTour(true) }}>
-              {t('🎓 Tour guiado')}
-            </button>
-            <button className="mini" onClick={() => setShowPalette(true)} title={t('Buscar cualquier función (Ctrl+K)')} data-testid="open-palette">
-              ⌨️
-            </button>
-            <button className="mini" onClick={() => setTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={t('Tema claro / oscuro')} data-testid="toggle-theme">
-              {theme === 'dark' ? '☀️' : '🌙'}
-            </button>
-            <button
-              className={lang === 'es' ? 'mini lang-active' : 'mini'}
-              onClick={() => setLang('es')}
-              title="Español"
-            >
-              ES
-            </button>
-            <button
-              className={lang === 'de' ? 'mini lang-active' : 'mini'}
-              onClick={() => setLang('de')}
-              title="Deutsch (Schweiz)"
-            >
-              DE
-            </button>
+          <div className="row" data-tour="project">
+            <select value={current.id} onChange={(e) => setCurrentId(e.target.value)} title={t('Proyecto')}>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>📁 {p.name}</option>
+              ))}
+            </select>
+            <button onClick={createProject} title={t('Nuevo proyecto')}>＋</button>
           </div>
         </header>
 
@@ -1128,26 +1160,13 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
           )}
         </section>
 
-        <section className="block" data-tour="project">
-          <label className="block-label">{t('Proyecto')}</label>
-          <div className="row">
-            <select value={current.id} onChange={(e) => setCurrentId(e.target.value)}>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-            <button onClick={createProject} title="Nuevo proyecto">＋</button>
+        <div className="ws-head">
+          <span className="ws-head-icon">{WS_ICONS[activeWs.id]}</span>
+          <div>
+            <b>{t(activeWs.label)}</b>
+            <small>{t(activeWs.hint)}</small>
           </div>
-        </section>
-
-        <nav className="tabs ws-tabs" data-tour="tabs">
-          {WORKSPACES.map((w) => (
-            <button key={w.id} className={tab === w.id ? 'active' : ''} title={t(w.hint)} onClick={() => goWorkspace(w.id)}>
-              <span className="ws-icon">{w.icon}</span>
-              <span className="ws-label">{t(w.label)}</span>
-            </button>
-          ))}
-        </nav>
+        </div>
 
         {wsTools.length > 1 && (
           <>
@@ -1161,7 +1180,8 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                     title={t(tl.hint)}
                     onClick={() => setTool(tl.id)}
                   >
-                    {t(tl.label)}
+                    <span className="tool-icon">{t(tl.label).split(' ')[0]}</span>
+                    <span className="tool-name">{t(tl.label).split(' ').slice(1).join(' ')}</span>
                   </button>
                 ))}
               </div>
@@ -1175,7 +1195,6 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
                   </select>
                 </div>
               )}
-              <p className="hint">{t(TOOLS.find((tl) => tl.id === tool)?.hint ?? '')}</p>
             </section>
           </>
         )}
@@ -2057,6 +2076,22 @@ p{font-size:13px;margin:6px 0}.warn{color:#b45309}.no{color:#b91c1c}footer{margi
           />
         )}
         {showTour && <GuidedTour onClose={() => setShowTour(false)} onWorkspace={setTab} />}
+        {tool !== 'pan' && (
+          <div className="tool-banner" data-testid="tool-banner">
+            <b>{t(TOOLS.find((x) => x.id === tool)?.label ?? '')}</b>
+            <span>{t(TOOLS.find((x) => x.id === tool)?.hint ?? '')}</span>
+            <button onClick={() => setTool('pan')} title={t('✕ Salir')}>✕</button>
+          </div>
+        )}
+        {showHome && (
+          <Launcher
+            projectName={current.name}
+            onPick={pickTask}
+            onClose={() => { setShowHome(false); localStorage.setItem('workpulse.home.hide', '1') }}
+            onManual={() => { setShowHome(false); setShowManual(true) }}
+            onTour={() => { setShowHome(false); setSidebarOpen(true); setShowTour(true) }}
+          />
+        )}
         {showCenter && <DroneCenter projects={projects} projectName={current.name} onClose={() => setShowCenter(false)} />}
         {showPalette && <CommandPalette commands={commands} onClose={() => setShowPalette(false)} />}
         {showGcpEditor && (
