@@ -58,7 +58,9 @@ Empezar por `AUDIT.md` (estado real), `ROADMAP.md` (qué sigue) y `RESEARCH.md` 
 
 ## Pendiente de validar por el usuario
 
+(Etiquetas XMP del Mini 4 Pro: ✅ confirmadas el 2026-12-03, ver `docs/DJI_MINI_4_PRO.md` §2.4. La altitud absoluta
+de las fotos no es fiable, ≈ 134 m de error; la relativa sí.)
+
 - Prueba 0 de `docs/FIELD_TESTS.md`: ¿carga y vuela DJI Fly nuestro KMZ? ¿Qué formato?
-- Fotos originales del Mini 4 Pro para confirmar las etiquetas XMP.
 - Colocación de los edificios en Suiza 3D.
 - Importar el STL en Bambu Studio y el DXF/XYZ en Archicad y Vectorworks.
